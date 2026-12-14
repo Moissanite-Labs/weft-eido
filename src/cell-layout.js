@@ -38,6 +38,36 @@ const DEFAULTS = {
   iterations: 28,
 };
 
+// Boundary checks. A bad number used to flow through the packing and come
+// back as NaN coordinates, overlapping cells, or a negative side, with
+// `fits` still true in the last case. Fail at the door instead.
+function checkNumber(name, value, { min = null, exclusiveMin = false, integer = false } = {}) {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new TypeError(`${name} must be a finite number, got ${String(value)}`);
+  }
+  if (integer && !Number.isInteger(value)) {
+    throw new RangeError(`${name} must be an integer, got ${value}`);
+  }
+  if (min !== null && (exclusiveMin ? value <= min : value < min)) {
+    throw new RangeError(`${name} must be ${exclusiveMin ? "above" : "at least"} ${min}, got ${value}`);
+  }
+  return value;
+}
+
+function checkOptions(options) {
+  if (options === null || options === undefined) return { ...DEFAULTS };
+  if (typeof options !== "object" || Array.isArray(options)) {
+    throw new TypeError("options must be an object");
+  }
+  const o = { ...DEFAULTS, ...options };
+  for (const key of ["padding", "gap", "labelGap", "labelHeight", "charWidth"]) {
+    checkNumber(`options.${key}`, o[key], { min: 0 });
+  }
+  checkNumber("options.maxSideFraction", o.maxSideFraction, { min: 0, exclusiveMin: true });
+  checkNumber("options.iterations", o.iterations, { min: 0, integer: true });
+  return o;
+}
+
 function footprintOf(x, y, side, labelW, o) {
   const halfW = Math.max(side, labelW) / 2;
   return {
@@ -113,7 +143,16 @@ function packAtScale(items, order, s, aspect, o) {
  *   region coordinates (origin at the region's top-left).
  */
 export function layoutCells(items, region, options = {}) {
-  const o = { ...DEFAULTS, ...options };
+  if (!Array.isArray(items)) throw new TypeError("items must be an array");
+  items.forEach((it, i) => {
+    if (!it || typeof it !== "object") throw new TypeError(`items[${i}] must be an object`);
+    checkNumber(`items[${i}].weight`, it.weight, { min: 0 });
+    checkNumber(`items[${i}].labelLength`, it.labelLength, { min: 0 });
+  });
+  if (!region || typeof region !== "object") throw new TypeError("region must be an object");
+  checkNumber("region.width", region.width, { min: 0 });
+  checkNumber("region.height", region.height, { min: 0 });
+  const o = checkOptions(options);
   const W = Math.max(1, region.width);
   const H = Math.max(1, region.height);
   if (!items.length) return { scale: 0, fits: true, cells: [], bounds: null, region: { width: W, height: H } };
@@ -124,7 +163,9 @@ export function layoutCells(items, region, options = {}) {
   const order = items
     .map((it, i) => i)
     .sort((a, b) => items[b].weight - items[a].weight || a - b);
-  const maxW = Math.max(...items.map((it) => Math.max(it.weight, 0)), 1e-9);
+  // All-zero weights: every side is 0 at any scale, so report the scale a
+  // weight of 1 would get instead of one inflated by a near-zero divisor.
+  const maxW = Math.max(...items.map((it) => it.weight)) || 1;
 
   let lo = 0;
   let hi = (o.maxSideFraction * Math.min(innerW, innerH)) / Math.sqrt(maxW);
@@ -135,6 +176,7 @@ export function layoutCells(items, region, options = {}) {
   } else {
     for (let k = 0; k < o.iterations; k++) {
       const mid = (lo + hi) / 2;
+      if (mid === lo || mid === hi) break; // no float left between the bounds
       const pack = packAtScale(items, order, mid, aspect, o);
       if (pack.bounds.w <= innerW && pack.bounds.h <= innerH) {
         best = { s: mid, pack };
@@ -172,6 +214,16 @@ export function layoutCells(items, region, options = {}) {
  * Returns edges [{a, b, group}] with a, b cell indices.
  */
 export function layerThreads(cells, groups) {
+  if (!Array.isArray(cells)) throw new TypeError("cells must be an array");
+  if (!Array.isArray(groups)) throw new TypeError("groups must be an array");
+  if (groups.length !== cells.length) {
+    throw new RangeError(`groups has ${groups.length} entries for ${cells.length} cells`);
+  }
+  cells.forEach((c, i) => {
+    if (!c || typeof c !== "object") throw new TypeError(`cells[${i}] must be an object`);
+    checkNumber(`cells[${i}].x`, c.x);
+    checkNumber(`cells[${i}].y`, c.y);
+  });
   const byGroup = new Map();
   cells.forEach((c, i) => {
     const g = groups[i];
@@ -202,6 +254,10 @@ export function layerThreads(cells, groups) {
 
 /** Index of the cell whose footprint contains (x, y) in region coordinates, or -1. */
 export function hitTest(layout, x, y) {
+  if (!layout || !Array.isArray(layout.cells)) {
+    throw new TypeError("layout must be an object with a cells array");
+  }
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return -1;
   for (const c of layout.cells) {
     if (x >= c.fp.x0 && x <= c.fp.x1 && y >= c.fp.y0 && y <= c.fp.y1) return c.index;
   }

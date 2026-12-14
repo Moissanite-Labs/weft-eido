@@ -141,3 +141,58 @@ test("hit testing returns the cell under a point and -1 elsewhere", () => {
   for (const c of L.cells) assert.equal(hitTest(L, c.x, c.y), c.index);
   assert.equal(hitTest(L, 1, 1), -1);
 });
+
+test("bad item numbers fail at the door instead of returning NaN layouts", () => {
+  const region = { width: 800, height: 600 };
+  for (const weight of [NaN, Infinity, -Infinity, "4", true, null, undefined]) {
+    assert.throws(() => layoutCells([{ weight, labelLength: 3 }], region), TypeError, `weight ${String(weight)}`);
+  }
+  assert.throws(() => layoutCells([{ weight: -4, labelLength: 3 }], region), RangeError);
+  for (const labelLength of [NaN, Infinity, "10", null]) {
+    assert.throws(() => layoutCells([{ weight: 4, labelLength }], region), TypeError, `labelLength ${String(labelLength)}`);
+  }
+  assert.throws(() => layoutCells([{ weight: 4, labelLength: -10 }], region), RangeError);
+  assert.throws(() => layoutCells([null], region), TypeError);
+  assert.throws(() => layoutCells("x", region), TypeError);
+});
+
+test("bad region and option numbers fail instead of overlapping or going negative", () => {
+  const items = [{ weight: 4, labelLength: 3 }, { weight: 4, labelLength: 3 }];
+  for (const region of [{ width: NaN, height: 600 }, { width: Infinity, height: 600 }, { width: "800", height: 600 }, null]) {
+    assert.throws(() => layoutCells(items, region), TypeError);
+  }
+  assert.throws(() => layoutCells(items, { width: -800, height: 600 }), RangeError);
+  const region = { width: 800, height: 600 };
+  assert.throws(() => layoutCells(items, region, { gap: -1000 }), RangeError);
+  assert.throws(() => layoutCells(items, region, { padding: NaN }), TypeError);
+  assert.throws(() => layoutCells(items, region, { maxSideFraction: -1 }), RangeError);
+  assert.throws(() => layoutCells(items, region, { maxSideFraction: 0 }), RangeError);
+  assert.throws(() => layoutCells(items, region, { charWidth: -8 }), RangeError);
+  assert.throws(() => layoutCells(items, region, { iterations: 1.5 }), RangeError);
+  assert.throws(() => layoutCells(items, region, { iterations: Infinity }), TypeError);
+  assert.throws(() => layoutCells(items, region, "fast"), TypeError);
+});
+
+test("zero region and zero weights still degrade without NaN", () => {
+  const zero = layoutCells([{ weight: 4, labelLength: 3 }], { width: 0, height: 0 });
+  assert.equal(zero.fits, false);
+  assert.deepEqual(zero.region, { width: 1, height: 1 });
+  const flat = layoutCells(
+    [{ weight: 0, labelLength: 3 }, { weight: 0, labelLength: 2 }],
+    { width: 800, height: 600 },
+  );
+  assert.ok(flat.cells.every((c) => c.side === 0 && Number.isFinite(c.x) && Number.isFinite(c.y)));
+  assert.ok(flat.scale <= 0.3 * 568, `scale ${flat.scale} stays at the weight-1 size`);
+});
+
+test("layerThreads and hitTest check their shapes", () => {
+  assert.throws(() => layerThreads([{ x: NaN, y: 0 }, { x: 1, y: 1 }], ["a", "a"]), TypeError);
+  assert.throws(() => layerThreads([{ x: 0, y: 0 }, { x: 1, y: 1 }], ["a"]), RangeError);
+  assert.throws(() => layerThreads("x", []), TypeError);
+  assert.throws(() => layerThreads([], "a"), TypeError);
+  assert.throws(() => hitTest({}, 5, 5), TypeError);
+  assert.throws(() => hitTest(null, 5, 5), TypeError);
+  const L = layoutCells(ITEMS, { width: 1440, height: 760 });
+  assert.equal(hitTest(L, NaN, 5), -1);
+  assert.equal(hitTest(L, "5", 5), -1);
+});
