@@ -73,12 +73,17 @@ export const CHARSET = Object.keys(GLYPHS).join("");
 
 /** Pack one glyph (7 strings of 5 '#'/'.' cells) into [lo, hi] u32 words. */
 export function packGlyph(rows) {
-  if (!Array.isArray(rows) || rows.length !== GLYPH_ROWS) throw new Error("glyph needs 7 rows");
+  if (!Array.isArray(rows) || rows.length !== GLYPH_ROWS) throw new TypeError("glyph needs 7 rows");
   let lo = 0;
   let hi = 0;
   for (let r = 0; r < GLYPH_ROWS; r++) {
-    if (rows[r].length !== GLYPH_COLS) throw new Error(`glyph row ${r} needs 5 columns`);
+    if (typeof rows[r] !== "string" || rows[r].length !== GLYPH_COLS) {
+      throw new TypeError(`glyph row ${r} needs 5 columns`);
+    }
     for (let c = 0; c < GLYPH_COLS; c++) {
+      if (rows[r][c] !== "#" && rows[r][c] !== ".") {
+        throw new TypeError(`glyph row ${r} column ${c} needs '#' or '.'`);
+      }
       if (rows[r][c] !== "#") continue;
       const b = r * GLYPH_COLS + c;
       if (b < 20) lo |= 1 << b;
@@ -90,6 +95,13 @@ export function packGlyph(rows) {
 
 /** Read one glyph pixel back from packed words (mirrors `glyphBit` in the shader). */
 export function glyphBit(words, col, row) {
+  const isWords = Array.isArray(words) || words instanceof Uint32Array;
+  if (!isWords || words.length !== 2 || ![...words].every((w) => Number.isInteger(w) && w >= 0 && w <= 0xffffffff)) {
+    throw new TypeError("glyph words must be two unsigned 32-bit integers");
+  }
+  if (!Number.isInteger(col) || !Number.isInteger(row)) {
+    throw new TypeError("glyph column and row must be integers");
+  }
   if (col < 0 || col >= GLYPH_COLS || row < 0 || row >= GLYPH_ROWS) return 0;
   const b = row * GLYPH_COLS + col;
   const w = b < 20 ? words[0] : words[1];
@@ -98,7 +110,10 @@ export function glyphBit(words, col, row) {
 
 /** Map any character to the ASCII code the font draws ('?' for unknown). */
 export function fontCode(ch) {
-  const up = String(ch).toUpperCase();
+  if (typeof ch !== "string" || [...ch].length !== 1) {
+    throw new TypeError("fontCode needs one character");
+  }
+  const up = ch.toUpperCase();
   return Object.prototype.hasOwnProperty.call(GLYPHS, up) ? up.charCodeAt(0) : 63;
 }
 
@@ -116,10 +131,13 @@ export function encodeFontTable() {
 
 /** Pack up to 16 characters, 4 per u32, little-endian bytes (char k -> word k>>2, byte k&3). */
 export function packLabel(text, maxChars = 16) {
+  if (typeof text !== "string") throw new TypeError("label text must be a string");
+  if (!Number.isInteger(maxChars)) throw new TypeError("label limit must be an integer");
+  if (maxChars < 0) throw new RangeError("label limit must not be negative");
   const out = new Uint32Array(Math.ceil(maxChars / 4));
-  const s = String(text).slice(0, maxChars);
-  for (let k = 0; k < s.length; k++) {
-    out[k >> 2] |= fontCode(s[k]) << (8 * (k & 3));
+  const chars = [...text].slice(0, maxChars);
+  for (let k = 0; k < chars.length; k++) {
+    out[k >> 2] |= fontCode(chars[k]) << (8 * (k & 3));
   }
-  return { words: out, length: s.length };
+  return { words: out, length: chars.length };
 }
