@@ -9,27 +9,67 @@
  * moving through the design space itself.
  */
 
+function checkPoint(p, name) {
+  if (!Array.isArray(p) || p.length !== 2 || !p.every((x) => typeof x === "number" && Number.isFinite(x))) {
+    throw new TypeError(`${name} must be [x, y] with finite numbers`);
+  }
+  return p;
+}
+
+function checkWeights(w) {
+  if (!Array.isArray(w) || w.length === 0 || !w.every((x) => typeof x === "number" && Number.isFinite(x))) {
+    throw new TypeError("weights must be a non-empty array of finite numbers");
+  }
+  return w;
+}
+
 /** Barycentric coordinates of p with respect to triangle (a, b, c). Points are [x, y]. */
 export function barycentric(p, a, b, c) {
-  const det = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
-  if (Math.abs(det) < 1e-12) throw new Error("degenerate triangle");
-  const la = ((b[1] - c[1]) * (p[0] - c[0]) + (c[0] - b[0]) * (p[1] - c[1])) / det;
-  const lb = ((c[1] - a[1]) * (p[0] - c[0]) + (a[0] - c[0]) * (p[1] - c[1])) / det;
-  return [la, lb, 1 - la - lb];
+  checkPoint(p, "p");
+  checkPoint(a, "a");
+  checkPoint(b, "b");
+  checkPoint(c, "c");
+  // Work with edge vectors, scaled by their largest component, so the
+  // degenerate test does not depend on the size of the triangle and large
+  // coordinates do not overflow before the test runs.
+  const u = [b[0] - a[0], b[1] - a[1]];
+  const v = [c[0] - a[0], c[1] - a[1]];
+  const scale = Math.max(Math.abs(u[0]), Math.abs(u[1]), Math.abs(v[0]), Math.abs(v[1]));
+  if (!(scale > 0) || !Number.isFinite(scale)) throw new Error("degenerate triangle");
+  const us = [u[0] / scale, u[1] / scale];
+  const vs = [v[0] / scale, v[1] / scale];
+  const det = us[0] * vs[1] - us[1] * vs[0];
+  const sin = Math.abs(det) / (Math.hypot(us[0], us[1]) * Math.hypot(vs[0], vs[1]));
+  if (!(sin >= 1e-12)) throw new Error("degenerate triangle");
+  const q = [(p[0] - a[0]) / scale, (p[1] - a[1]) / scale];
+  const lb = (q[0] * vs[1] - q[1] * vs[0]) / det;
+  const lc = (us[0] * q[1] - us[1] * q[0]) / det;
+  const la = 1 - lb - lc;
+  if (![la, lb, lc].every(Number.isFinite)) throw new RangeError("point is too far from the triangle");
+  return [la, lb, lc];
 }
 
 /** Point for weights w (normalised onto the simplex first). */
 export function pointFromWeights(w, a, b, c) {
+  checkWeights(w);
+  if (w.length !== 3) throw new RangeError("weights must have exactly three entries");
+  checkPoint(a, "a");
+  checkPoint(b, "b");
+  checkPoint(c, "c");
   const [la, lb, lc] = projectToSimplex(w);
   return [la * a[0] + lb * b[0] + lc * c[0], la * a[1] + lb * b[1] + lc * c[1]];
 }
 
 /** Clamp negatives to zero and renormalise so the weights sum to 1. */
 export function projectToSimplex(w) {
-  const v = w.map((x) => Math.max(0, Number(x) || 0));
-  const s = v.reduce((acc, x) => acc + x, 0);
-  if (s <= 1e-12) return v.map((_, i) => (i === 0 ? 1 : 0));
-  return v.map((x) => x / s);
+  checkWeights(w);
+  const v = w.map((x) => Math.max(0, x));
+  const top = Math.max(...v);
+  if (top === 0) return v.map((_, i) => (i === 0 ? 1 : 0));
+  // Divide by the largest entry first, so the sum cannot overflow.
+  const scaled = v.map((x) => x / top);
+  const s = scaled.reduce((acc, x) => acc + x, 0);
+  return scaled.map((x) => x / s);
 }
 
 /** Weights for an arbitrary pointer position: points outside the triangle snap to its boundary. */
@@ -44,7 +84,23 @@ const SVG_NS = "http://www.w3.org/2000/svg";
  * receives normalised weights [wA, wB, wC]. Keyboard: arrow keys move the
  * point by 2% of the triangle height.
  */
-export function mountSimplexPad(container, { labels, weights = [1, 0, 0], hues = [], onChange }) {
+export function mountSimplexPad(container, options) {
+  if (!container || typeof container.appendChild !== "function") {
+    throw new TypeError("container must be an element");
+  }
+  if (!options || typeof options !== "object") throw new TypeError("options must be an object");
+  const { labels, weights = [1, 0, 0], hues = [], onChange } = options;
+  if (!Array.isArray(labels) || labels.length !== 3 || !labels.every((l) => typeof l === "string")) {
+    throw new TypeError("labels must be three strings");
+  }
+  checkWeights(weights);
+  if (weights.length !== 3) throw new RangeError("weights must have exactly three entries");
+  if (!Array.isArray(hues) || hues.length > 3 || !hues.every((h) => h == null || (typeof h === "number" && Number.isFinite(h)))) {
+    throw new TypeError("hues must hold at most three finite numbers");
+  }
+  if (onChange !== undefined && typeof onChange !== "function") {
+    throw new TypeError("onChange must be a function");
+  }
   const size = 220;
   const A = [size / 2, 18];
   const B = [16, size - 34];
@@ -97,22 +153,29 @@ export function mountSimplexPad(container, { labels, weights = [1, 0, 0], hues =
     svg.setAttribute("aria-valuetext", labels.map((l, i) => `${l} ${Math.round(current[i] * 100)}%`).join(", "));
   };
   const set = (w, emit = true) => {
+    checkWeights(w);
+    if (w.length !== 3) throw new RangeError("weights must have exactly three entries");
     current = projectToSimplex(w);
     draw();
     if (emit && onChange) onChange(current.slice());
   };
   const toLocal = (ev) => {
     const r = svg.getBoundingClientRect();
+    if (!(r.width > 0) || !(r.height > 0)) return null;
     return [((ev.clientX - r.left) / r.width) * size, ((ev.clientY - r.top) / r.height) * size];
   };
   let dragging = false;
   svg.addEventListener("pointerdown", (ev) => {
+    const p = toLocal(ev);
+    if (!p) return;
     dragging = true;
     svg.setPointerCapture(ev.pointerId);
-    set(weightsAt(toLocal(ev), A, B, C));
+    set(weightsAt(p, A, B, C));
   });
   svg.addEventListener("pointermove", (ev) => {
-    if (dragging) set(weightsAt(toLocal(ev), A, B, C));
+    if (!dragging) return;
+    const p = toLocal(ev);
+    if (p) set(weightsAt(p, A, B, C));
   });
   const stop = () => {
     dragging = false;
