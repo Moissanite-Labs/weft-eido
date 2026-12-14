@@ -53,3 +53,49 @@ test("labels pack four ASCII codes per u32, little-endian, uppercased", () => {
   assert.equal(String.fromCharCode(...codes), "AYWA-2");
   assert.equal(packLabel("x".repeat(40)).length, 16);
 });
+
+test("bad rows, words, coordinates, characters and labels are refused instead of loaded", () => {
+  // Rows: only strings of '#' and '.' cells pack.
+  assert.throws(() => packGlyph(Array(7).fill("XXXXX")), TypeError);
+  assert.throws(() => packGlyph(Array(7).fill(["#", ".", ".", ".", "."])), TypeError);
+  assert.throws(() => packGlyph([null, ...A_ROWS.slice(1)]), TypeError);
+  assert.throws(() => packGlyph(new Array(7)), TypeError);
+
+  // Words and coordinates: NaN used to return bit 0 of the high word.
+  const words = packGlyph(A_ROWS);
+  assert.throws(() => glyphBit(words, NaN, 0), TypeError);
+  assert.throws(() => glyphBit(words, 0, NaN), TypeError);
+  assert.throws(() => glyphBit(words, 0.9, 0), TypeError);
+  assert.throws(() => glyphBit(words, "2", "3"), TypeError);
+  assert.throws(() => glyphBit([], 1, 0), TypeError);
+  assert.throws(() => glyphBit("12", 1, 0), TypeError);
+  assert.throws(() => glyphBit([1.9, 0], 0, 0), TypeError);
+  assert.throws(() => glyphBit([-1, 0], 0, 0), TypeError);
+  assert.throws(() => glyphBit(null, 0, 0), TypeError);
+  assert.equal(glyphBit(new Uint32Array(words), 1, 0), 1);
+  assert.equal(glyphBit(words, -1, 0), 0);
+  assert.equal(glyphBit(words, 5, 0), 0);
+
+  // One character only; unknown characters still draw '?'.
+  assert.throws(() => fontCode(["A"]), TypeError);
+  assert.throws(() => fontCode(""), TypeError);
+  assert.throws(() => fontCode("AB"), TypeError);
+  assert.throws(() => fontCode(null), TypeError);
+  assert.equal(fontCode("a"), 65);
+  assert.equal(fontCode("!"), 63);
+  assert.equal(fontCode("\u{1F600}"), 63);
+
+  // Labels: text and limit are checked, characters count by code point.
+  assert.throws(() => packLabel(null), TypeError);
+  assert.throws(() => packLabel(undefined), TypeError);
+  assert.throws(() => packLabel(123), TypeError);
+  assert.throws(() => packLabel("HELLO!", -1), RangeError);
+  assert.throws(() => packLabel("HELLO", NaN), TypeError);
+  assert.throws(() => packLabel("HELLO", 2.5), TypeError);
+  assert.throws(() => packLabel("HELLO", "8"), TypeError);
+  assert.equal(packLabel("HELLO", 0).length, 0);
+  const emoji = packLabel("\u{1F600}A");
+  assert.equal(emoji.length, 2);
+  assert.equal(emoji.words[0] & 255, 63);
+  assert.equal((emoji.words[0] >>> 8) & 255, 65);
+});
