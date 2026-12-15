@@ -1,7 +1,7 @@
 // The landing map: settling, the interference field, and its contours.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { settle, sources, fieldAt, prepareGrid, sampleGrid, isolines, nearestSource, beatPeriod, FAMILIES, REACH } from "../site/assets/field-math.js";
+import { settle, sources, fieldAt, prepareGrid, sampleGrid, isolines, nearestSource, beatPeriod, sourceRadius, FAMILIES, REACH, FIELD } from "../site/assets/field-math.js";
 
 const PLACES = [
   ["style", 9, "modules", "main"], ["reading", 9, "modules", "main"], ["field", 7, "rebuild", "blocked"], ["explainer", 6, "research", "main"],
@@ -89,4 +89,64 @@ test("a press lands on the nearest source within reach", () => {
   assert.equal(nearestSource(pos, [20, 20], 14, 12), 0);
   assert.equal(nearestSource(pos, [20, 20], 96, 8), 1);
   assert.equal(nearestSource(pos, [20, 20], 55, 60), -1);
+});
+
+test("bad numbers are refused instead of returning NaN positions and fields", () => {
+  const two = [{ id: "a", weight: 1, family: "modules", state: "main" }, { id: "b", weight: 4, family: "research", state: "open" }];
+  const pos = [{ x: 100, y: 100 }, { x: 300, y: 100 }];
+  const src = sources(two, pos, { width: 800, height: 600 });
+  const grid = prepareGrid(src, 4, 3, 10);
+
+  // Zero weight is allowed. It takes the base radius and amplitude 0, and an
+  // all-zero set settles to finite positions.
+  const zero = settle([{ ...two[0], weight: 0 }, { ...two[1], weight: 0 }], { width: 800, height: 600, steps: 4 });
+  assert.ok(zero.pos.every((q) => Number.isFinite(q.x) && Number.isFinite(q.y)));
+  assert.ok(zero.r.every((radius) => radius === 600 * 0.07));
+  assert.equal(sources([{ ...two[0], weight: 0 }], [pos[0]], { width: 800, height: 600 })[0].amp, 0);
+  assert.equal(sourceRadius(0, 0, 800, 600), 600 * 0.07);
+
+  assert.throws(() => sourceRadius(NaN, 4, 800, 600), TypeError);
+  assert.throws(() => sourceRadius("4", 4, 800, 600), TypeError);
+  assert.throws(() => sourceRadius(-1, 4, 800, 600), RangeError);
+  assert.throws(() => sourceRadius(1, 0, 800, 600), RangeError);
+  assert.throws(() => settle([{ ...two[0], weight: "9" }], { width: 800, height: 600 }), TypeError);
+  assert.throws(() => settle([{ ...two[0], weight: -1 }], { width: 800, height: 600 }), RangeError);
+  assert.throws(() => settle(two, { width: -800, height: 600 }), RangeError);
+  assert.throws(() => settle(two, { width: NaN, height: 600 }), TypeError);
+  assert.throws(() => settle(two, { width: 800, height: 600, steps: -5 }), RangeError);
+  assert.throws(() => settle(two, { width: 800, height: 600, steps: 2.5 }), RangeError);
+  assert.throws(() => settle(two, { width: 800, height: 600, record: -1 }), RangeError);
+  assert.throws(() => settle(two, { width: 800, height: 600, from: [pos[0]] }), RangeError);
+  assert.throws(() => settle(two, { width: 800, height: 600, from: [{ x: NaN, y: 0 }, pos[1]] }), TypeError);
+  assert.throws(() => settle(null, { width: 800, height: 600 }), TypeError);
+  assert.throws(() => sources(two, pos, { width: 800, height: 600, density: NaN }), TypeError);
+  assert.throws(() => sources(two, pos, { width: 800, height: 600, density: "0.9" }), TypeError);
+  assert.throws(() => sources(two, [pos[0]], { width: 800, height: 600 }), RangeError);
+
+  // Inherited names take the stated fallback. They do not slip past it.
+  const odd = sources([{ id: "x", weight: 1, family: "toString", state: "toString" }], [pos[0]], { width: 800, height: 600 })[0];
+  assert.equal(odd.f, FIELD.F0 * FAMILIES.research.ratio);
+  assert.ok(Number.isFinite(odd.lambda) && Number.isFinite(odd.reach));
+
+  assert.throws(() => fieldAt(100, 100, 0, src, { d0: 0 }), RangeError);
+  assert.throws(() => fieldAt(100, 100, 0, src, { d0: -40 }), RangeError);
+  assert.throws(() => fieldAt(100, 100, 0, src, { boost: "0" }), TypeError);
+  assert.throws(() => fieldAt(NaN, 100, 0, src), TypeError);
+  assert.throws(() => prepareGrid(src, 2.5, 3, 10), RangeError);
+  assert.throws(() => prepareGrid(src, -2, 3, 10), RangeError);
+  assert.throws(() => prepareGrid(src, 4, 3, NaN), TypeError);
+  assert.throws(() => sampleGrid(grid, src, 0, new Float32Array(2)), RangeError);
+  assert.throws(() => sampleGrid(grid, src, NaN, new Float32Array(12)), TypeError);
+  assert.throws(() => sampleGrid(grid, src, 0, new Float32Array(12), { arrive: () => NaN }), TypeError);
+  assert.throws(() => sampleGrid(grid, src, 0, new Float32Array(12), { jitter: () => NaN }), TypeError);
+  assert.throws(() => isolines(Float32Array.from([NaN, -1, 1, -1]), 2, 2, 0), TypeError);
+  assert.throws(() => isolines(new Float32Array(2), 4, 3, 0), RangeError);
+  assert.throws(() => isolines(new Float32Array(12), 4, 3, NaN), TypeError);
+  assert.throws(() => isolines(new Float32Array(12), 4, 3, 0, -1), RangeError);
+  assert.throws(() => nearestSource(pos, [20], 100, 100), RangeError);
+  assert.throws(() => nearestSource(pos, [20, -20], 100, 100), RangeError);
+  assert.equal(nearestSource(pos, [20, 20], NaN, 100), -1);
+  assert.throws(() => beatPeriod("bogus", "modules"), RangeError);
+  assert.throws(() => beatPeriod("toString", "modules"), RangeError);
+  assert.throws(() => beatPeriod(null, "modules"), TypeError);
 });
