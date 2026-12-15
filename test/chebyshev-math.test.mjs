@@ -155,3 +155,63 @@ test("exact arithmetic reads decimals exactly and reduces", () => {
   assert.throws(() => C.frac(1, 0));
   assert.ok(Object.isFrozen(C.PRESETS) && Object.isFrozen(C.WORLDS) && Object.isFrozen(C.REPORTED));
 });
+
+test("bad shapes are refused at the door", () => {
+  // Strings, NaN, and missing fields used to load as numbers or NaN.
+  assert.throws(() => C.response("0.2", 16, 0), TypeError);
+  assert.throws(() => C.response(0.2, "16", 0), TypeError);
+  assert.throws(() => C.response(NaN, 16, 0), TypeError);
+  assert.throws(() => C.withBleed("0.8", 0.1), TypeError);
+  assert.throws(() => C.reading(C.WORLDS[0], "0.2", "0.1"), TypeError);
+  assert.throws(() => C.reading(null, 0.2), TypeError);
+  assert.throws(() => C.readings(null), TypeError);
+  assert.throws(() => C.readings({}), TypeError);
+  assert.throws(() => C.readings({ pL: "0.05", pH: 0.375 }), TypeError);
+  assert.throws(() => C.separation(null, null), TypeError);
+  assert.throws(() => C.separation({ id: "A", L: "0", H: 1, pivot: 0 }, { id: "B", L: 0, H: 0, pivot: 0 }), TypeError);
+  assert.throws(() => C.blindSpot("0.05", 0.375), TypeError);
+  assert.throws(() => C.verdicts(null, 0), TypeError);
+  assert.throws(() => C.verdicts({ epsSlope: NaN, epsLinf: NaN, pivotOffset: NaN }, 0), TypeError);
+  assert.throws(() => C.alphaSweep(0.05, 0.375, "10"), TypeError);
+  assert.throws(() => C.alphaSweep(0.05, 0.375, 2.5), TypeError);
+  assert.throws(() => C.intervalsBelow(null, null, 0.5), TypeError);
+  assert.throws(() => C.intervalsBelow(["0", "1"], [0, 1], 0.5), TypeError);
+  assert.throws(() => C.intervalsBelow([0, 1], [0, NaN], 0.5), TypeError);
+  assert.throws(() => C.frac("6", "4"), TypeError);
+  assert.throws(() => C.frac(true), TypeError);
+  assert.throws(() => C.frac(1.5), TypeError);
+  assert.throws(() => C.fromDecimal(0.375), TypeError);
+  assert.throws(() => C.Q.add(C.frac(1, 2), null), TypeError);
+  assert.throws(() => C.Q.add({ n: 1, d: 2 }, C.frac(1, 2)), TypeError);
+  assert.throws(() => C.responseExact("0.2", C.WORLDS[0]), TypeError);
+  assert.throws(() => C.shortFraction({ n: 1, d: 2 }), TypeError);
+  assert.throws(() => C.shortFraction(C.frac(1, 3), "16"), TypeError);
+});
+
+test("out of range numbers are refused at the door", () => {
+  assert.throws(() => C.response(-1, 16, 0), RangeError);
+  assert.throws(() => C.response(2, 16, 0), RangeError);
+  assert.throws(() => C.response(0.5, -1, 0), RangeError);
+  assert.throws(() => C.response(1, 0, 0.5), RangeError);
+  assert.throws(() => C.withBleed(0.8, 2), RangeError);
+  assert.throws(() => C.ceilings({ pL: -1, pH: 2, alpha: 5 }), RangeError);
+  assert.throws(() => C.verdicts({ epsSlope: -1, epsLinf: -1, pivotOffset: 0 }, 0), RangeError);
+  assert.throws(() => C.alphaSweep(0.05, 0.375, 0), RangeError);
+  assert.throws(() => C.alphaSweep(0.05, 0.375, 10, -0.3), RangeError);
+  assert.throws(() => C.alphaSweep(0.05, 0.375, 10, 0), RangeError);
+  assert.throws(() => C.intervalsBelow([0, 1], [0], 0.5), RangeError);
+  assert.throws(() => C.intervalsBelow([2, 1, 0], [0, 0, 0], 0.5), RangeError);
+  assert.throws(() => C.fromDecimal(""), RangeError);
+  assert.throws(() => C.fromDecimal("."), RangeError);
+  assert.throws(() => C.fromDecimal("-"), RangeError);
+  assert.throws(() => C.Q.max(), RangeError);
+  assert.throws(() => C.responseExact(C.frac(2), C.WORLDS[0]), RangeError);
+  assert.throws(() => C.exactCeilings("2", "-1", "5"), RangeError);
+  assert.throws(() => C.exactCeilings("", ""), RangeError);
+  assert.throws(() => C.shortFraction(C.frac(1, 3), -1), RangeError);
+  // Kept behaviour: nulls and out of range alphaStar still report.
+  assert.equal(C.blindSpot(0.2, 0.2), null);
+  assert.equal(C.shortFraction(null), null);
+  assert.equal(C.Q.str(C.fromDecimal(".5")), "1/2");
+  assert.equal(C.Q.str(C.frac(6n, 4n)), "3/2");
+});
