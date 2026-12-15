@@ -26,11 +26,46 @@
 /* Pure maths                                                          */
 /* ------------------------------------------------------------------ */
 
-/** Clamp to [0, 1]. */
-export const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+/* Inputs are checked at the door: TypeError for a wrong shape or a
+   non-finite number, RangeError for a value outside its stated range. */
+const num = (name, v) => {
+  if (typeof v !== "number" || !Number.isFinite(v)) throw new TypeError(`${name} must be a finite number`);
+  return v;
+};
+const inRange = (name, v, lo, hi) => {
+  num(name, v);
+  if (v < lo || v > hi) throw new RangeError(`${name} must be in [${lo}, ${hi}]`);
+  return v;
+};
+const atLeast = (name, v, lo) => {
+  num(name, v);
+  if (v < lo) throw new RangeError(`${name} must be at least ${lo}`);
+  return v;
+};
+const wordCount = (name, v) => {
+  num(name, v);
+  if (!Number.isInteger(v) || v < 0) throw new RangeError(`${name} must be a non-negative integer`);
+  return v;
+};
+const bool = (name, v) => {
+  if (typeof v !== "boolean") throw new TypeError(`${name} must be a boolean`);
+  return v;
+};
+const obj = (name, v) => {
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new TypeError(`${name} must be an object`);
+  return v;
+};
 
-/** Smoothstep: 0 below `a`, 1 above `b`, an S-curve between. */
+/** Clamp to [0, 1]. Infinity clamps; NaN and non-numbers are refused. */
+export const clamp01 = (v) => {
+  if (typeof v !== "number" || Number.isNaN(v)) throw new TypeError("value must be a number");
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+};
+
+/** Smoothstep: 0 below `a`, 1 above `b`, an S-curve between. Needs `a` below `b`. */
 export const smoothstep = (a, b, v) => {
+  num("a", a); num("b", b); num("value", v);
+  if (!(a < b)) throw new RangeError("a must be below b");
   const t = clamp01((v - a) / (b - a));
   return t * t * (3 - 2 * t);
 };
@@ -62,20 +97,28 @@ export const WEAVE = Object.freeze({
 });
 
 /** Words in a piece of text. */
-export const countWords = (text) => (String(text).match(/\S+/g) || []).length;
+export const countWords = (text) => {
+  if (typeof text !== "string") throw new TypeError("text must be a string");
+  return (text.match(/\S+/g) || []).length;
+};
 
 /** Is a passage with this many words worth tracking? */
-export const isReadable = (words) => words >= WEAVE.minWords;
+export const isReadable = (words) => wordCount("words", words) >= WEAVE.minWords;
 
 /** Seconds on screen a passage needs before it counts as read. */
-export const dwellNeeded = (words, wordsPerSecond = WEAVE.wordsPerSecond) =>
-  Math.max(WEAVE.minDwell, words / wordsPerSecond);
+export const dwellNeeded = (words, wordsPerSecond = WEAVE.wordsPerSecond) => {
+  wordCount("words", words);
+  num("wordsPerSecond", wordsPerSecond);
+  if (wordsPerSecond <= 0) throw new RangeError("wordsPerSecond must be above 0");
+  return Math.max(WEAVE.minDwell, words / wordsPerSecond);
+};
 
 /** Drop in the score when a passage is read. Longer passages earn more. */
-export const readReward = (words) => 0.06 + words / 1500;
+export const readReward = (words) => 0.06 + wordCount("words", words) / 1500;
 
 /** Rise in the score when a passage is skipped. `again` is true on a second skip of the same passage. */
-export const skipPenalty = (words, again = false) => Math.min(0.2, 0.03 + words / 500) * (again ? 0.6 : 1);
+export const skipPenalty = (words, again = false) =>
+  Math.min(0.2, 0.03 + wordCount("words", words) / 500) * (bool("again", again) ? 0.6 : 1);
 
 /**
  * One scroll event. `prev` is the previous speed estimate (px/s), `dy` the
@@ -85,6 +128,10 @@ export const skipPenalty = (words, again = false) => Math.min(0.2, 0.03 + words 
  * direction flipped at speed, and the direction to remember.
  */
 export function scrollSample(prev, dy, dtMs, viewH, prevDir = 0) {
+  atLeast("prev", prev, 0); num("dy", dy); atLeast("dtMs", dtMs, 0);
+  num("viewH", viewH);
+  if (viewH <= 0) throw new RangeError("viewH must be above 0");
+  if (prevDir !== -1 && prevDir !== 0 && prevDir !== 1) throw new RangeError("prevDir must be -1, 0 or 1");
   const dt = Math.max(8, dtMs) / 1000;
   const v = Math.abs(dy) / dt;
   const dir = Math.sign(dy);
@@ -102,6 +149,12 @@ export function scrollSample(prev, dy, dtMs, viewH, prevDir = 0) {
  * moves, jolt is how abruptly its turning changes while it moves.
  */
 export function cursorSample(cur, x, y, ts) {
+  obj("cur", cur); num("x", x); num("y", y); num("ts", ts);
+  bool("cur.has", cur.has);
+  for (const k of ["x", "y", "t", "heading", "omega", "still"]) num(`cur.${k}`, cur[k]);
+  inRange("cur.speed", cur.speed, 0, 1); inRange("cur.jolt", cur.jolt, 0, 1);
+  atLeast("cur.still", cur.still, 0);
+  if (cur.has && ts < cur.t) throw new RangeError("ts must not go backwards");
   if (!cur.has || ts - cur.t > 250) {
     Object.assign(cur, { x, y, t: ts, omega: 0, has: true });
     return cur;
@@ -123,13 +176,13 @@ export function cursorSample(cur, x, y, ts) {
 
 /** Scroll speed estimate after `dt` seconds with no event for `idleMs`. */
 export const decayScrollSpeed = (v, dt, idleMs) =>
-  v * Math.exp(-dt / 0.15) * (idleMs > 120 ? Math.exp(-dt / 0.05) : 1);
+  atLeast("v", v, 0) * Math.exp(-atLeast("dt", dt, 0) / 0.15) * (atLeast("idleMs", idleMs, 0) > 120 ? Math.exp(-dt / 0.05) : 1);
 
 /** Cursor speed or jolt after `dt` seconds. */
-export const decayCursor = (v, dt) => v * Math.exp(-dt / 0.3);
+export const decayCursor = (v, dt) => atLeast("v", v, 0) * Math.exp(-atLeast("dt", dt, 0) / 0.3);
 
 /** Is the reader steady enough for time on screen to count as reading? */
-export const isSteady = (scrollSpeed, jolt) => scrollSpeed < WEAVE.steadyScroll && jolt < WEAVE.steadyJolt;
+export const isSteady = (scrollSpeed, jolt) => atLeast("scrollSpeed", scrollSpeed, 0) < WEAVE.steadyScroll && atLeast("jolt", jolt, 0) < WEAVE.steadyJolt;
 
 /**
  * The continuous part of the score update over `dt` seconds, in the order
@@ -138,6 +191,11 @@ export const isSteady = (scrollSpeed, jolt) => scrollSpeed < WEAVE.steadyScroll 
  * `s`: { scrollSpeed (px/s), flips (recent direction flips), sinceScrollMs, jolt (0..1), reading }.
  */
 export function scoreStep(restless, s, dt) {
+  num("restless", restless); obj("s", s); atLeast("dt", dt, 0);
+  atLeast("s.scrollSpeed", s.scrollSpeed, 0);
+  if (!Number.isInteger(s.flips) || s.flips < 0) throw new RangeError("s.flips must be a non-negative integer");
+  atLeast("s.sinceScrollMs", s.sinceScrollMs, 0);
+  inRange("s.jolt", s.jolt, 0, 1); bool("s.reading", s.reading);
   let r = clamp01(restless);
   r = clamp01(r + dt * 0.14 * smoothstep(500, 2600, s.scrollSpeed));
   if (s.flips >= 3 && s.sinceScrollMs < 300) r = clamp01(r + dt * 0.2);
@@ -148,6 +206,7 @@ export function scoreStep(restless, s, dt) {
 
 /** Panel status line for a score. */
 export function statusFor(restless, reading, off = false) {
+  inRange("restless", restless, 0, 1); bool("reading", reading); bool("off", off);
   if (off) return "Effects are off. The page stays still.";
   if (restless > 0.6) return "Rushing. The page is pushing back.";
   if (restless > 0.3) return "Skimming detected.";
@@ -156,19 +215,34 @@ export function statusFor(restless, reading, off = false) {
 }
 
 /** Should the "why is the page hard to read?" button show? Hysteresis: appears above 0.4, stays until 0.25. */
-export const shouldWarn = (restless, shown, off = false) => !off && (shown ? restless > 0.25 : restless > 0.4);
+export const shouldWarn = (restless, shown, off = false) =>
+  !bool("off", off) && (bool("shown", shown) ? inRange("restless", restless, 0, 1) > 0.25 : inRange("restless", restless, 0, 1) > 0.4);
 
 /** How many waves may exist at once for a score. */
-export const waveCap = (r) => 4 + Math.round(10 * r);
+export const waveCap = (r) => 4 + Math.round(10 * inRange("r", r, 0, 1));
 
 /** A new wave packet at (x, y) in content coordinates. `rand` is injectable for tests. */
 export function makeWave(x, y, amp, r, rand = Math.random) {
-  const lambda = 220 - 150 * r + rand() * 40;
-  return { x, y, amp, r0: 0, c: 70 + 260 * r, lambda, len: lambda * (1.5 + rand()), phase: rand() * 6.28, age: 0, life: 5 + rand() * 3, fade: 0 };
+  num("x", x); num("y", y); atLeast("amp", amp, 0); inRange("r", r, 0, 1);
+  if (typeof rand !== "function") throw new TypeError("rand must be a function");
+  const draw = () => inRange("rand()", rand(), 0, 1);
+  const lambda = 220 - 150 * r + draw() * 40;
+  return { x, y, amp, r0: 0, c: 70 + 260 * r, lambda, len: lambda * (1.5 + draw()), phase: draw() * 6.28, age: 0, life: 5 + draw() * 3, fade: 0 };
 }
+
+const checkWave = (v) => {
+  obj("wave", v);
+  for (const k of ["x", "y", "amp", "r0", "c", "lambda", "len", "phase", "age", "life", "fade"]) num(`wave.${k}`, v[k]);
+  atLeast("wave.amp", v.amp, 0); atLeast("wave.r0", v.r0, 0); atLeast("wave.age", v.age, 0);
+  if (v.lambda <= 0) throw new RangeError("wave.lambda must be above 0");
+  if (v.len <= 0) throw new RangeError("wave.len must be above 0");
+  if (v.life <= 0) throw new RangeError("wave.life must be above 0");
+  return v;
+};
 
 /** Advance a wave by `dt` seconds (in place). Returns false once it has died. */
 export function advanceWave(v, dt) {
+  checkWave(v); atLeast("dt", dt, 0);
   v.age += dt;
   v.r0 += v.c * dt;
   v.fade = Math.min(1, v.age * 2) * Math.max(0, 1 - v.age / v.life) / Math.sqrt(1 + v.r0 / 300);
@@ -181,6 +255,9 @@ export function advanceWave(v, dt) {
  * so however many crests overlap, the push on any word or link stays bounded.
  */
 export function waveField(x, y, waves, churn = 0, clock = 0) {
+  num("x", x); num("y", y); num("churn", churn); num("clock", clock);
+  if (!Array.isArray(waves)) throw new TypeError("waves must be an array");
+  waves.forEach(checkWave);
   let f = churn
     ? churn * (0.6 * Math.sin(x * 0.013 + clock * 1.9) * Math.cos(y * 0.009 - clock * 1.4) + 0.4 * Math.sin((x - y) * 0.021 + clock * 3.1))
     : 0;
@@ -196,6 +273,7 @@ export function waveField(x, y, waves, churn = 0, clock = 0) {
 
 /** What the score drives, level by level. */
 export function motionLevels(r) {
+  inRange("r", r, 0, 1);
   return {
     /** Words are split into spans once the score passes this. */
     split: r > 0.12,
@@ -222,6 +300,9 @@ export function motionLevels(r) {
 
 /** Transform and opacity for a word where the field is `f`. Bounded by the levels. */
 export function wordDisplacement(f, levels) {
+  num("f", f); obj("levels", levels);
+  atLeast("levels.amp", levels.amp, 0); atLeast("levels.tilt", levels.tilt, 0);
+  inRange("levels.dim", levels.dim, 0, 1);
   const c = f < -1 ? -1 : f > 1 ? 1 : f;
   return { dy: c * levels.amp, rot: c * levels.tilt, opacity: 1 - levels.dim * Math.max(0, -c) };
 }
@@ -233,8 +314,16 @@ export function wordDisplacement(f, levels) {
  * A hurried cursor pushes the link away. A cursor held still (patience)
  * lets it settle. The result is never longer than `linkMax`.
  */
-export function linkOffset({ fx, fy, dx, dy, dist, still, speed }, levels) {
+export function linkOffset(input, levels) {
+  obj("input", input); obj("levels", levels);
+  const { fx, fy, dx, dy, dist, still, speed } = input;
+  inRange("fx", fx, -1, 1); inRange("fy", fy, -1, 1);
+  num("dx", dx); num("dy", dy); atLeast("dist", dist, 0);
+  atLeast("still", still, 0); inRange("speed", speed, 0, 1);
+  if (Math.abs(dist - Math.hypot(dx, dy)) > 1e-6 * Math.max(1, dist))
+    throw new RangeError("dist must be the length of dx and dy");
   const { drift, evade } = levels;
+  atLeast("levels.drift", drift, 0); atLeast("levels.evade", evade, 0);
   if (drift <= 0.1) return [0, 0];
   let tx = fx * drift, ty = fy * drift;
   const patience = smoothstep(0.25, 0.9, still);
@@ -313,6 +402,12 @@ const WARN = (id) => `
  * Handle: { blocks, stats, calm(to), recount(el), pin(value), restless, destroy() }.
  */
 export function setupReadingWeave(options = {}) {
+  obj("options", options);
+  if (options.pin !== undefined && options.pin !== null) num("options.pin", options.pin);
+  if (options.wordsPerSecond !== undefined) {
+    num("options.wordsPerSecond", options.wordsPerSecond);
+    if (options.wordsPerSecond <= 0) throw new RangeError("options.wordsPerSecond must be above 0");
+  }
   if (active || typeof document === "undefined") return null;
   const o = { ...DEFAULTS, ...options };
   const doc = document;
@@ -813,6 +908,7 @@ export function setupReadingWeave(options = {}) {
     stats,
     /** Settle the score (never raise it), e.g. when the visitor undoes what the score has done. */
     calm(to = 0) {
+      num("to", to);
       if (pinned === null) restless = attention.restless = Math.min(restless, clamp01(to));
     },
     /** A block's text changed: re-count its words so the time it needs stays fair. */
@@ -824,7 +920,7 @@ export function setupReadingWeave(options = {}) {
     },
     /** Hold the score at a value in [0, 1], or pass null to measure the reader again. */
     pin(value) {
-      pinned = typeof value === "number" ? clamp01(value) : null;
+      pinned = value === null ? null : clamp01(num("value", value));
       if (pinned !== null) restless = attention.restless = pinned;
     },
     get restless() { return restless; },
