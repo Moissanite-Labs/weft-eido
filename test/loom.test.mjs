@@ -2,7 +2,7 @@
 // decides when a wavefront has revealed a block.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { LOOM, partialAmps, restAmp, threadDisplacement, rippleAt, rectReach, unfoldProgress, frontOrigin, frontSpeed, palette, voiceHue, threadGap, oklchToRgb, TIDE_HUE, VOICE_OFFSETS } from "../site/assets/loom-core.js";
+import { LOOM, clamp, clamp01, lerp, smooth, partialAmps, partialFreq, restAmp, threadDisplacement, rippleAt, rectReach, unfoldProgress, frontOrigin, frontSpeed, palette, voiceHue, threadGap, oklchToRgb, TIDE_HUE, VOICE_OFFSETS } from "../site/assets/loom-core.js";
 
 test("threads are pinned at both selvedges", () => {
   const amps = partialAmps(12.3, 0.4);
@@ -91,4 +91,69 @@ test("the tide palette turns with one hue and keeps text readable in both themes
   assert.equal(palette(400, false).hue, 40);
   assert.equal(voiceHue(196, 1), (196 + VOICE_OFFSETS[1]) % 360);
   assert.ok(threadGap(200) >= 14);
+});
+
+test("bad scalar inputs fail instead of returning NaN or a string", () => {
+  assert.throws(() => clamp(NaN, 0, 1), TypeError);
+  assert.throws(() => clamp("0.5", 0, 1), TypeError);
+  assert.throws(() => clamp(0.5, 1, 0), RangeError);
+  assert.throws(() => smooth(NaN), TypeError);
+  assert.throws(() => lerp("0", "10", 0.5), TypeError);
+  assert.throws(() => restAmp(0), RangeError);
+  assert.throws(() => restAmp(1.5), RangeError);
+  assert.throws(() => partialFreq(-1), RangeError);
+  assert.throws(() => threadGap(NaN), TypeError);
+  assert.throws(() => threadGap(-800), RangeError);
+  assert.equal(clamp01(2), 1, "clamping a finite value stays");
+  assert.equal(clamp01(-2), 0);
+  assert.equal(smooth(2), 1);
+  assert.equal(threadGap(200), 14, "the 14 px floor stays");
+});
+
+test("bad field and geometry inputs fail at the door", () => {
+  assert.throws(() => partialAmps(NaN), TypeError);
+  assert.throws(() => partialAmps(0, 5), RangeError);
+  assert.throws(() => partialAmps(0, -1), RangeError);
+  assert.throws(() => partialAmps(0, 0, 0), RangeError);
+  assert.throws(() => partialAmps(0, 0, 2.5), RangeError);
+  assert.throws(() => threadDisplacement(NaN, 0, 0, [1]), TypeError);
+  assert.throws(() => threadDisplacement(0.5, 1.5, 0, [1]), RangeError);
+  assert.throws(() => threadDisplacement(0.5, 0, 0, null), TypeError);
+  assert.throws(() => threadDisplacement(0.5, 0, 0, ["1"]), TypeError);
+  assert.throws(() => rippleAt(-10, 0.1, 500), RangeError);
+  assert.throws(() => rippleAt(10, NaN, 500), TypeError);
+  assert.throws(() => rippleAt(250, 0.5, 500, 1, 0), RangeError);
+  assert.equal(rippleAt(10, -0.1, 500), 0, "a ripple before it starts still returns 0");
+  assert.throws(() => rectReach(NaN, 0, { left: 0, top: 0, width: 10, height: 10 }), TypeError);
+  assert.throws(() => rectReach(0, 0, { left: 0, top: 0, width: -10, height: 10 }), RangeError);
+  assert.throws(() => rectReach(0, 0, null), TypeError);
+  assert.throws(() => frontSpeed(-1000, 800), RangeError);
+  assert.throws(() => unfoldProgress(NaN, { near: 100, far: 400 }, 50), TypeError);
+  assert.throws(() => unfoldProgress(150, { near: 100, far: 50 }, 0), RangeError);
+  assert.throws(() => unfoldProgress(150, null, 50), TypeError);
+  assert.throws(() => frontOrigin(null), TypeError);
+  assert.throws(() => frontOrigin({ pointer: null, now: 0, vw: NaN, vh: 800, scrollDir: 1 }), TypeError);
+  assert.throws(() => frontOrigin({ pointer: null, now: 0, vw: 1000, vh: 800, scrollDir: NaN }), TypeError);
+  const future = frontOrigin({ pointer: { x: 10, y: 10, t: 99999 }, now: 0, vw: 1000, vh: 800, scrollDir: 1 });
+  assert.equal(future.cause, "edge", "a pointer stamped in the future is not recent");
+});
+
+test("bad colour inputs fail instead of returning NaN colours", () => {
+  assert.throws(() => oklchToRgb(0.5, 0.1, NaN), TypeError);
+  assert.throws(() => oklchToRgb(2, 0, 0), RangeError);
+  assert.throws(() => oklchToRgb(0.5, -0.5, 0), RangeError);
+  assert.throws(() => oklchToRgb(0.5, Infinity, 0), TypeError);
+  assert.throws(() => voiceHue(196, 1.5), RangeError);
+  assert.throws(() => voiceHue(NaN, 0), TypeError);
+  assert.throws(() => palette(NaN, false), TypeError);
+  assert.throws(() => palette("196", false), TypeError);
+  assert.throws(() => palette(196, "yes"), TypeError);
+  const p = palette(196, false);
+  assert.throws(() => p.voice(NaN), TypeError);
+  assert.throws(() => p.voice(1.5), RangeError);
+  assert.throws(() => p.voice(0, NaN), TypeError);
+  assert.throws(() => p.phase(NaN), TypeError);
+  assert.equal(p.voice(7), p.voice(0), "voice indices still wrap");
+  assert.equal(voiceHue(196, 7), voiceHue(196, 0));
+  assert.match(p.phase(5), /^rgb\(/, "a phase past 1 still caps at full strength");
 });

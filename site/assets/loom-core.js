@@ -24,13 +24,45 @@ export const LOOM = Object.freeze({
 });
 
 export const TAU = Math.PI * 2;
-export const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+
+// Inputs are checked at the door: TypeError for a wrong shape or a
+// non-finite number, RangeError for a value outside its stated range.
+// The stated clamps and fallbacks below stay as they were.
+const num = (v, name) => {
+  if (typeof v !== "number" || !Number.isFinite(v)) throw new TypeError(`${name} must be a finite number`);
+  return v;
+};
+const inRange = (v, lo, hi, name) => {
+  num(v, name);
+  if (v < lo || v > hi) throw new RangeError(`${name} must be in [${lo}, ${hi}]`);
+  return v;
+};
+const atLeast = (v, lo, name) => {
+  num(v, name);
+  if (v < lo) throw new RangeError(`${name} must be at least ${lo}`);
+  return v;
+};
+const intAtLeast = (v, lo, name) => {
+  num(v, name);
+  if (!Number.isInteger(v) || v < lo) throw new RangeError(`${name} must be an integer of at least ${lo}`);
+  return v;
+};
+const obj = (v, name) => {
+  if (v === null || typeof v !== "object") throw new TypeError(`${name} must be an object`);
+  return v;
+};
+
+export const clamp = (v, lo, hi) => {
+  num(v, "value"); num(lo, "low bound"); num(hi, "high bound");
+  if (lo > hi) throw new RangeError("low bound must not exceed high bound");
+  return v < lo ? lo : v > hi ? hi : v;
+};
 export const clamp01 = (v) => clamp(v, 0, 1);
-export const lerp = (a, b, u) => a + (b - a) * u;
+export const lerp = (a, b, u) => num(a, "start") + (num(b, "end") - a) * num(u, "fraction");
 export const smooth = (u) => { const x = clamp01(u); return x * x * (3 - 2 * x); };
 
 /** Resting amplitude of partial n (1-based). */
-export const restAmp = (n) => Math.pow(n, -LOOM.ROLLOFF);
+export const restAmp = (n) => Math.pow(intAtLeast(n, 1, "partial"), -LOOM.ROLLOFF);
 
 /**
  * Amplitudes aₙ(t) of the medium's partials. Each partial breathes on its own
@@ -38,6 +70,7 @@ export const restAmp = (n) => Math.pow(n, -LOOM.ROLLOFF);
  * partials so a restless page looks brighter, not just louder.
  */
 export function partialAmps(tSec, energy = 0, n = LOOM.HARMONICS) {
+  num(tSec, "time"); inRange(energy, 0, 1, "energy"); intAtLeast(n, 1, "partial count");
   const out = new Array(n);
   for (let k = 1; k <= n; k += 1) {
     const breath = 1 + LOOM.BREATH * Math.sin(tSec * LOOM.F1 * TAU * (0.5 + 0.13 * k) + k * 1.7);
@@ -48,13 +81,16 @@ export function partialAmps(tSec, energy = 0, n = LOOM.HARMONICS) {
 }
 
 /** Frequency of partial n in hertz: a harmonic series on F1. */
-export const partialFreq = (n) => LOOM.F1 * n;
+export const partialFreq = (n) => LOOM.F1 * intAtLeast(n, 1, "partial");
 
 /**
  * Displacement of thread `i` at horizontal fraction `u` ∈ [0, 1], time `t` (s).
  * Pinned at both ends (sin(nπu) = 0 at u = 0 and u = 1), like a string.
  */
 export function threadDisplacement(u, i, tSec, amps) {
+  inRange(u, 0, 1, "position"); intAtLeast(i, 0, "thread index"); num(tSec, "time");
+  if (!Array.isArray(amps)) throw new TypeError("amplitudes must be an array");
+  amps.forEach((a, k) => num(a, `amplitude ${k + 1}`));
   let d = 0;
   for (let k = 1; k <= amps.length; k += 1) {
     d += amps[k - 1] * Math.sin(k * Math.PI * u) * Math.cos(TAU * partialFreq(k) * tSec + k * i * LOOM.THREAD_PHASE);
@@ -64,6 +100,9 @@ export function threadDisplacement(u, i, tSec, amps) {
 
 /** Envelope of a ripple at distance `dist` from its origin, `age` seconds after it began. */
 export function rippleAt(dist, age, speed, amp = 1, width = 60) {
+  atLeast(dist, 0, "distance"); num(age, "age"); atLeast(speed, 0, "speed"); num(amp, "amplitude");
+  num(width, "width");
+  if (width <= 0) throw new RangeError("width must be above 0");
   if (age < 0 || age > LOOM.RIPPLE_LIFE) return 0;
   const front = speed * age;
   const off = dist - front;
@@ -75,7 +114,9 @@ export function rippleAt(dist, age, speed, amp = 1, width = 60) {
 
 /** Nearest and farthest distance from point (px, py) to a rectangle. */
 export function rectReach(px, py, rect) {
+  num(px, "point x"); num(py, "point y"); obj(rect, "rect");
   const { left, top, width, height } = rect;
+  num(left, "rect left"); num(top, "rect top"); atLeast(width, 0, "rect width"); atLeast(height, 0, "rect height");
   const right = left + width, bottom = top + height;
   const dx = px < left ? left - px : px > right ? px - right : 0;
   const dy = py < top ? top - py : py > bottom ? py - bottom : 0;
@@ -85,7 +126,7 @@ export function rectReach(px, py, rect) {
 }
 
 /** Front speed in CSS pixels per second for a viewport. */
-export const frontSpeed = (vw, vh) => Math.hypot(vw, vh) / LOOM.FRONT_SECONDS;
+export const frontSpeed = (vw, vh) => Math.hypot(atLeast(vw, 0, "viewport width"), atLeast(vh, 0, "viewport height")) / LOOM.FRONT_SECONDS;
 
 /**
  * How far an unfolding front has swept an element, in [0, 1].
@@ -93,6 +134,9 @@ export const frontSpeed = (vw, vh) => Math.hypot(vw, vh) / LOOM.FRONT_SECONDS;
  * the farthest corner plus the soft edge.
  */
 export function unfoldProgress(radius, reach, edge) {
+  atLeast(radius, 0, "radius"); obj(reach, "reach"); atLeast(edge, 0, "edge");
+  atLeast(reach.near, 0, "near distance"); atLeast(reach.far, 0, "far distance");
+  if (reach.far < reach.near) throw new RangeError("far distance must not be below near distance");
   if (radius <= reach.near) return 0;
   const span = reach.far + edge - reach.near;
   return span <= 0 ? 1 : clamp01((radius - reach.near) / span);
@@ -103,8 +147,18 @@ export function unfoldProgress(radius, reach, edge) {
  * A recent pointer is the cause when there is one; otherwise the edge the
  * element came in from.
  */
-export function frontOrigin({ pointer, now, vw, vh, scrollDir, rect }) {
-  if (pointer && now - pointer.t < 4000 && pointer.x >= 0 && pointer.x <= vw && pointer.y >= 0 && pointer.y <= vh) {
+export function frontOrigin(args) {
+  obj(args, "front origin options");
+  const { pointer, now, vw, vh, scrollDir, rect } = args;
+  num(now, "now"); atLeast(vw, 0, "viewport width"); atLeast(vh, 0, "viewport height"); num(scrollDir, "scroll direction");
+  if (pointer !== null && pointer !== undefined) {
+    obj(pointer, "pointer"); num(pointer.x, "pointer x"); num(pointer.y, "pointer y"); num(pointer.t, "pointer time");
+  }
+  if (rect !== null && rect !== undefined) {
+    obj(rect, "rect"); num(rect.left, "rect left"); atLeast(rect.width, 0, "rect width");
+  }
+  const pointerAge = pointer ? now - pointer.t : Infinity;
+  if (pointer && pointerAge >= 0 && pointerAge < 4000 && pointer.x >= 0 && pointer.x <= vw && pointer.y >= 0 && pointer.y <= vh) {
     return { x: pointer.x, y: pointer.y, cause: "pointer" };
   }
   const cx = rect ? clamp(rect.left + rect.width * 0.18, 0, vw) : vw / 2;
@@ -153,6 +207,7 @@ function oklabToLinear(L, a, b) {
  * and hue and lose chroma until they fit, so a hue never shifts at the edge.
  */
 export function oklchToRgb(L, C, h) {
+  inRange(L, 0, 1, "lightness"); atLeast(C, 0, "chroma"); num(h, "hue");
   const rad = (wrapHue(h) * Math.PI) / 180;
   const fits = (c) => oklabToLinear(L, c * Math.cos(rad), c * Math.sin(rad)).every((v) => v >= -1e-4 && v <= 1 + 1e-4);
   let c = Math.max(0, C);
@@ -164,10 +219,19 @@ export function oklchToRgb(L, C, h) {
   return oklabToLinear(L, c * Math.cos(rad), c * Math.sin(rad)).map((v) => Math.round(clamp01(toGamma(clamp01(v))) * 255));
 }
 
-const css = ([r, g, b], a = 1) => (a >= 1 ? `rgb(${r} ${g} ${b})` : `rgb(${r} ${g} ${b} / ${Math.max(0, a).toFixed(3)})`);
+const css = ([r, g, b], a = 1) => { num(a, "alpha"); return a >= 1 ? `rgb(${r} ${g} ${b})` : `rgb(${r} ${g} ${b} / ${Math.max(0, a).toFixed(3)})`; };
 
 /** Hue of voice i around a base hue. */
-export const voiceHue = (base, i) => wrapHue(base + VOICE_OFFSETS[((i % VOICE_OFFSETS.length) + VOICE_OFFSETS.length) % VOICE_OFFSETS.length]);
+export const voiceHue = (base, i) => {
+  num(base, "base hue"); num(i, "voice index");
+  if (!Number.isInteger(i)) throw new RangeError("voice index must be an integer");
+  return wrapHue(base + VOICE_OFFSETS[((i % VOICE_OFFSETS.length) + VOICE_OFFSETS.length) % VOICE_OFFSETS.length]);
+};
+const voiceIndex = (i, count) => {
+  num(i, "voice index");
+  if (!Number.isInteger(i)) throw new RangeError("voice index must be an integer");
+  return ((i % count) + count) % count;
+};
 
 /**
  * The palette for a base hue and theme. Strings are CSS colours; *Rgb are
@@ -175,13 +239,15 @@ export const voiceHue = (base, i) => wrapHue(base + VOICE_OFFSETS[((i % VOICE_OF
  * voice(2) the node. phase(v) colours a signed value in [−1, 1].
  */
 export function palette(hue, light) {
+  num(hue, "hue");
+  if (light !== undefined && typeof light !== "boolean") throw new TypeError("light must be a boolean");
   const h = Math.round(wrapHue(hue));
   const T = light ? TONE.light : TONE.dark;
   const tint = wrapHue(h + T.tint);
   const at = ([L, C], hh) => oklchToRgb(L, C, hh);
   const voices = VOICE_OFFSETS.map((off, i) => at([T.voice[0] + VOICE_LC[i][0] * (light ? -0.6 : 1), T.voice[1] + VOICE_LC[i][1]], h + off));
   const ink = at(T.ink, tint), ink2 = at(T.ink2, tint), muted = at(T.muted, tint), bg = at(T.bg, h + T.ground), thread = at(T.thread, tint);
-  const voiceRgb = (i = 0) => voices[((i % voices.length) + voices.length) % voices.length];
+  const voiceRgb = (i = 0) => voices[voiceIndex(i, voices.length)];
   return {
     hue: h,
     light,
@@ -195,11 +261,11 @@ export function palette(hue, light) {
     trough: (a = 1) => css(voices[1], a),
     node: (a = 1) => css(voices[2], a),
     /** A signed value: crest above zero, trough below, fading to nothing at zero. */
-    phase: (v, a = 1) => css(v >= 0 ? voices[0] : voices[1], a * Math.min(1, Math.abs(v))),
+    phase: (v, a = 1) => { num(v, "phase value"); num(a, "alpha"); return css(v >= 0 ? voices[0] : voices[1], a * Math.min(1, Math.abs(v))); },
     /** The thread colour of the medium itself. */
     thread: (a) => css(thread, a),
   };
 }
 
 /** Thread spacing for a viewport height: about 26 threads, never closer than 14 CSS px. */
-export const threadGap = (vh) => Math.max(14, vh / 26);
+export const threadGap = (vh) => Math.max(14, atLeast(vh, 0, "viewport height") / 26);
