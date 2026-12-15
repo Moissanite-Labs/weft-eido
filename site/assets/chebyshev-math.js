@@ -75,19 +75,52 @@ export const REPORTED = Object.freeze({
 /* Floating point, exactly as the original computes                    */
 /* ------------------------------------------------------------------ */
 
+/* Inputs are checked at the door. A proportion, a bleed, and a reading
+   live in [0, 1]. A wrong shape is a TypeError. A number outside its
+   range is a RangeError. Valid input computes exactly as before. */
+const num = (name, v) => {
+  if (typeof v !== "number" || !Number.isFinite(v)) throw new TypeError(`${name} must be a finite number`);
+  return v;
+};
+const unit = (name, v) => {
+  num(name, v);
+  if (v < 0 || v > 1) throw new RangeError(`${name} must be in [0, 1]`);
+  return v;
+};
+const obj = (name, v) => {
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new TypeError(`${name} must be an object`);
+  return v;
+};
+const designOf = (design) => {
+  obj("design", design);
+  return { pL: unit("pL", design.pL), pH: unit("pH", design.pH), alpha: design.alpha === undefined ? 0 : unit("alpha", design.alpha) };
+};
+
 /** The response curve: q(p; r, c) = (r·p + c·(1 − p)) / (r·p + (1 − p)). */
-export const response = (p, r, c) => (r * p + c * (1 - p)) / (r * p + (1 - p));
+export function response(p, r, c) {
+  unit("p", p); num("r", r); unit("c", c);
+  if (r < 0) throw new RangeError("r must be at least 0");
+  const den = r * p + (1 - p);
+  if (den === 0) throw new RangeError("response is undefined where r·p + (1 − p) is 0");
+  return (r * p + c * (1 - p)) / den;
+}
 /** Paralog bleed on S: y = (1 − α)·q + α. */
-export const withBleed = (q, alpha) => (1 - alpha) * q + alpha;
+export function withBleed(q, alpha) {
+  unit("q", q); unit("alpha", alpha);
+  return (1 - alpha) * q + alpha;
+}
 
 /** One world's reading at proportion p. Only S takes the bleed. */
 export function reading(world, p, alpha = 0) {
+  obj("world", world);
+  unit("alpha", alpha);
   const q = response(p, world.r, world.c);
   return world.bleeds ? withBleed(q, alpha) : q;
 }
 
 /** Each world's readings at p_L, p_H and the pivot, with its contrast Δ = y(p_H) − y(p_L). */
-export function readings({ pL, pH, alpha = 0 }) {
+export function readings(design) {
+  const { pL, pH, alpha } = designOf(design);
   return WORLDS.map((w) => {
     const L = reading(w, pL, alpha), H = reading(w, pH, alpha);
     return { id: w.id, L, H, pivot: reading(w, PIVOT_P, alpha), contrast: H - L };
@@ -104,6 +137,8 @@ export function readings({ pL, pH, alpha = 0 }) {
  * third reading under the same box rule.
  */
 export function separation(a, b) {
+  obj("a", a); obj("b", b);
+  for (const [name, w] of [["a", a], ["b", b]]) for (const k of ["L", "H", "pivot"]) num(`${name}.${k}`, w[k]);
   const gapL = a.L - b.L, gapH = a.H - b.H, gapPivot = a.pivot - b.pivot;
   return {
     a: a.id, b: b.id, gapL, gapH, gapPivot,
@@ -139,6 +174,7 @@ export function pairs(design) {
  * α* = 1 − Δ_C25 / Δ_S. Returns null when that α is outside [0, 1].
  */
 export function blindSpot(pL, pH) {
+  unit("pL", pL); unit("pH", pH);
   const [S, C] = WORLDS;
   const dS = response(pH, S.r, S.c) - response(pL, S.r, S.c);
   const dC = response(pH, C.r, C.c) - response(pL, C.r, C.c);
@@ -148,7 +184,12 @@ export function blindSpot(pL, pH) {
 }
 
 /** The original's verdict text for its three KPI tiles, word for word. */
-export function verdicts({ epsSlope, epsLinf, pivotOffset }, alpha) {
+export function verdicts(ceil, alpha) {
+  obj("ceilings", ceil);
+  const { epsSlope, epsLinf, pivotOffset } = ceil;
+  num("epsSlope", epsSlope); num("epsLinf", epsLinf); num("pivotOffset", pivotOffset); unit("alpha", alpha);
+  if (epsSlope < 0) throw new RangeError("epsSlope must be at least 0");
+  if (epsLinf < 0) throw new RangeError("epsLinf must be at least 0");
   const slope = epsSlope >= EPS_BENCH
     ? `Clears 1/60 (0.01667) by +${(((epsSlope - EPS_BENCH) / EPS_BENCH) * 100).toFixed(1)}%`
     : epsSlope < GUARDS.blindSpot ? "Exact slope blind spot vs C25 (0 separation)" : "Below 1/60 noise floor (0.01667)";
@@ -162,6 +203,11 @@ export function verdicts({ epsSlope, epsLinf, pivotOffset }, alpha) {
 
 /** The three ceilings against α across [0, max], n + 1 samples. */
 export function alphaSweep(pL, pH, n = 300, max = 0.3) {
+  unit("pL", pL); unit("pH", pH);
+  if (!Number.isInteger(n)) throw new TypeError("n must be an integer");
+  if (n < 1) throw new RangeError("n must be at least 1");
+  num("max", max);
+  if (max <= 0 || max > 1) throw new RangeError("max must be in (0, 1]");
   const alpha = new Float64Array(n + 1), slope = new Float64Array(n + 1), linf = new Float64Array(n + 1), linf3 = new Float64Array(n + 1);
   for (let i = 0; i <= n; i += 1) {
     const a = (i / n) * max;
@@ -176,6 +222,16 @@ export function alphaSweep(pL, pH, n = 300, max = 0.3) {
  * crossing refined by linear interpolation between samples.
  */
 export function intervalsBelow(xs, ys, level) {
+  const seq = (name, v) => {
+    if (!Array.isArray(v) && !ArrayBuffer.isView(v)) throw new TypeError(`${name} must be an array`);
+    return v;
+  };
+  seq("xs", xs); seq("ys", ys); num("level", level);
+  if (xs.length !== ys.length) throw new RangeError("xs and ys must have the same length");
+  for (let i = 0; i < xs.length; i += 1) {
+    num(`xs[${i}]`, xs[i]); num(`ys[${i}]`, ys[i]);
+    if (i > 0 && xs[i] <= xs[i - 1]) throw new RangeError("xs must be strictly increasing");
+  }
   const out = [];
   let start = null;
   const cross = (i) => xs[i - 1] + ((level - ys[i - 1]) / (ys[i] - ys[i - 1])) * (xs[i] - xs[i - 1]);
@@ -194,9 +250,20 @@ export function intervalsBelow(xs, ys, level) {
 
 const bgcd = (a, b) => { a = a < 0n ? -a : a; b = b < 0n ? -b : b; while (b) [a, b] = [b, a % b]; return a; };
 
+const intPart = (name, v) => {
+  if (typeof v === "bigint") return v;
+  if (Number.isInteger(v)) return BigInt(v);
+  throw new TypeError(`${name} must be an integer or a BigInt`);
+};
+const isFrac = (name, a) => {
+  if (!a || typeof a !== "object" || typeof a.n !== "bigint" || typeof a.d !== "bigint") throw new TypeError(`${name} must be a fraction with BigInt parts`);
+  if (a.d <= 0n) throw new RangeError(`${name} must have a positive denominator`);
+  return a;
+};
+
 /** A reduced fraction n/d with BigInt parts, d > 0. */
 export function frac(n, d = 1) {
-  let N = BigInt(n), D = BigInt(d);
+  let N = intPart("n", n), D = intPart("d", d);
   if (D === 0n) throw new RangeError("zero denominator");
   if (D < 0n) { N = -N; D = -D; }
   const g = bgcd(N, D) || 1n;
@@ -204,28 +271,45 @@ export function frac(n, d = 1) {
 }
 /** A decimal string such as "0.375" read exactly: 3/8. */
 export function fromDecimal(s) {
-  const str = String(s).trim();
+  if (typeof s !== "string") throw new TypeError("decimal must be a string");
+  const str = s.trim();
   const m = /^(-?)(\d*)(?:\.(\d*))?$/.exec(str);
-  if (!m) throw new RangeError(`not a decimal: ${s}`);
+  if (!m || (!m[2] && !m[3])) throw new RangeError(`not a decimal: ${s}`);
   const digits = m[3] || "";
   return frac(BigInt(`${m[1]}${m[2] || "0"}${digits}`), 10n ** BigInt(digits.length));
 }
 export const Q = Object.freeze({
-  add: (a, b) => frac(a.n * b.d + b.n * a.d, a.d * b.d),
-  sub: (a, b) => frac(a.n * b.d - b.n * a.d, a.d * b.d),
-  mul: (a, b) => frac(a.n * b.n, a.d * b.d),
-  div: (a, b) => frac(a.n * b.d, a.d * b.n),
-  abs: (a) => frac(a.n < 0n ? -a.n : a.n, a.d),
-  cmp: (a, b) => { const x = a.n * b.d - b.n * a.d; return x < 0n ? -1 : x > 0n ? 1 : 0; },
-  max: (...xs) => xs.reduce((m, x) => (Q.cmp(x, m) > 0 ? x : m)),
-  num: (a) => Number(a.n) / Number(a.d),
-  str: (a) => (a.d === 1n ? `${a.n}` : `${a.n}/${a.d}`),
-  eq: (a, s) => Q.str(a) === s,
+  add: (a, b) => { isFrac("a", a); isFrac("b", b); return frac(a.n * b.d + b.n * a.d, a.d * b.d); },
+  sub: (a, b) => { isFrac("a", a); isFrac("b", b); return frac(a.n * b.d - b.n * a.d, a.d * b.d); },
+  mul: (a, b) => { isFrac("a", a); isFrac("b", b); return frac(a.n * b.n, a.d * b.d); },
+  div: (a, b) => { isFrac("a", a); isFrac("b", b); return frac(a.n * b.d, a.d * b.n); },
+  abs: (a) => { isFrac("a", a); return frac(a.n < 0n ? -a.n : a.n, a.d); },
+  cmp: (a, b) => { isFrac("a", a); isFrac("b", b); const x = a.n * b.d - b.n * a.d; return x < 0n ? -1 : x > 0n ? 1 : 0; },
+  max: (...xs) => {
+    if (xs.length === 0) throw new RangeError("max needs at least one fraction");
+    return xs.reduce((m, x) => (Q.cmp(x, m) > 0 ? x : m));
+  },
+  num: (a) => { isFrac("a", a); return Number(a.n) / Number(a.d); },
+  str: (a) => { isFrac("a", a); return a.d === 1n ? `${a.n}` : `${a.n}/${a.d}`; },
+  eq: (a, s) => {
+    if (typeof s !== "string") throw new TypeError("s must be a string");
+    return Q.str(a) === s;
+  },
 });
+
+const unitFrac = (name, a) => {
+  isFrac(name, a);
+  if (a.n < 0n || a.n > a.d) throw new RangeError(`${name} must be in [0, 1]`);
+  return a;
+};
 
 /** q(p; r, c) for an exact p, in exact arithmetic. */
 export function responseExact(p, world) {
+  unitFrac("p", p);
+  obj("world", world);
   const r = frac(world.r), c = frac(world.cn, world.cd), one = frac(1);
+  if (r.n < 0n) throw new RangeError("world.r must be at least 0");
+  unitFrac("world c", c);
   const rp = Q.mul(r, p), rest = Q.sub(one, p);
   return Q.div(Q.add(rp, Q.mul(c, rest)), Q.add(rp, rest));
 }
@@ -239,7 +323,7 @@ function readingExact(world, p, alpha) {
  * strings (slider values). Every field is a fraction.
  */
 export function exactCeilings(pLs, pHs, alphas = "0") {
-  const pL = fromDecimal(pLs), pH = fromDecimal(pHs), alpha = fromDecimal(alphas), piv = frac(1, 5);
+  const pL = unitFrac("pL", fromDecimal(pLs)), pH = unitFrac("pH", fromDecimal(pHs)), alpha = unitFrac("alpha", fromDecimal(alphas)), piv = frac(1, 5);
   const [S, C] = WORLDS;
   const sL = readingExact(S, pL, alpha), sH = readingExact(S, pH, alpha), cL = readingExact(C, pL, alpha), cH = readingExact(C, pH, alpha);
   const gapL = Q.sub(sL, cL), gapH = Q.sub(sH, cH);
@@ -259,6 +343,8 @@ export function exactCeilings(pLs, pHs, alphas = "0") {
 
 /** A fraction as text when it is short enough to read, otherwise null. */
 export const shortFraction = (a, maxLen = 16) => {
+  if (!Number.isInteger(maxLen)) throw new TypeError("maxLen must be an integer");
+  if (maxLen < 0) throw new RangeError("maxLen must be at least 0");
   if (!a) return null;
   const s = Q.str(a);
   return s.length <= maxLen ? s : null;
