@@ -7,6 +7,11 @@ import { layoutCells, layerThreads, hitTest } from "../../src/cell-layout.js";
 import { encodeFontTable, fontCode, glyphBit, packLabel, GLYPH_COLS, GLYPH_ROWS, GLYPH_ADVANCE } from "../../src/glyph-font.js";
 import { palette } from "./loom-core.js";
 import { currentPalette, onPalette } from "./loom.js";
+import { mixerDemoOptions, cellDemoOptions, cellDemoState, cellItems, cellPickPoint, glyphDemoOptions, glyphChars } from "./demos-options.js";
+
+function checkHost(host, who) {
+  if (!host || typeof host.append !== "function") throw new TypeError(`${who} host must be an element`);
+}
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const h = (tag, attrs = {}, ...kids) => {
@@ -38,8 +43,9 @@ export const MIXER_PRESETS = {
   airy: { rounding: 1.0, density: 0.85, hue: 0.8111, contrast: 0.2 },
 };
 
-export function mountMixerDemo(host, { presets = MIXER_PRESETS, weights = [0.5, 0.25, 0.25], showPresets = false, onChange } = {}) {
-  const names = Object.keys(presets);
+export function mountMixerDemo(host, options) {
+  const { presets, names, weights, showPresets, onChange } = mixerDemoOptions(options, MIXER_PRESETS);
+  checkHost(host, "mountMixerDemo");
   const padHost = h("div", { class: "pad-host" });
   const card = h("div", { class: "preview" }, h("h4", {}, "Blended card"), h("p", {}, "Drag the point, or focus the triangle and use the arrow keys."), h("span", { class: "chip" }, "Action"));
   const out = h("div", { class: "readout", "aria-live": "off" });
@@ -63,11 +69,13 @@ export function mountMixerDemo(host, { presets = MIXER_PRESETS, weights = [0.5, 
   };
   pad = mountSimplexPad(padHost, { labels: names, weights, hues: names.map((n) => presets[n].hue), onChange: apply });
   apply(pad.get());
-  onPalette(() => apply(pad.get()));
+  const offPalette = onPalette(() => apply(pad.get()));
+  let destroyed = false;
+  pad.destroy = () => { if (!destroyed) { destroyed = true; offPalette(); } };
   if (showPresets) {
     const bar = h("div", { class: "controls" });
     names.forEach((n, i) => bar.append(h("button", { class: "btn small", type: "button", onclick: () => pad.set(names.map((_, j) => (i === j ? 1 : 0))) }, `All ${n}`)));
-    bar.append(h("button", { class: "btn small", type: "button", onclick: () => pad.set([1, 1, 1]) }, "Even blend"));
+    bar.append(h("button", { class: "btn small", type: "button", onclick: () => pad.set(names.map(() => 1)) }, "Even blend"));
     host.prepend(bar);
   }
   return pad;
@@ -75,12 +83,9 @@ export function mountMixerDemo(host, { presets = MIXER_PRESETS, weights = [0.5, 
 
 /* ---------- D2: cell layout ---------- */
 
-function seeded(seed) {
-  let s = seed >>> 0 || 1;
-  return () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);
-}
-
-export function mountCellDemo(host, { count = 9, width = 640, height = 380, controls = true } = {}) {
+export function mountCellDemo(host, options) {
+  const { count, width, height, controls } = cellDemoOptions(options);
+  checkHost(host, "mountCellDemo");
   const state = { count, width, height, gap: 12, padding: 16, seed: 7 };
   const svgNS = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(svgNS, "svg");
@@ -93,12 +98,19 @@ export function mountCellDemo(host, { count = 9, width = 640, height = 380, cont
   let items = [];
 
   const draw = () => {
-    const rnd = seeded(state.seed);
-    items = Array.from({ length: state.count }, (_, i) => {
-      const weight = Math.round((0.15 + rnd() ** 2 * 0.85) * 100) / 100;
-      return { weight, labelLength: `c${i + 1} ${weight.toFixed(2)}`.length, label: `c${i + 1} ${weight.toFixed(2)}` };
-    });
-    layout = layoutCells(items, { width: state.width, height: state.height }, { gap: state.gap, padding: state.padding });
+    // Recheck the mutable state first. A bad redraw throws here and
+    // leaves the current drawing in place.
+    const checked = cellDemoState(state, controls);
+    state.count = checked.count;
+    state.width = checked.width;
+    state.height = checked.height;
+    state.gap = checked.gap;
+    state.padding = checked.padding;
+    state.seed = checked.seed;
+    const nextItems = cellItems(state.count, state.seed);
+    const nextLayout = layoutCells(nextItems, { width: state.width, height: state.height }, { gap: state.gap, padding: state.padding });
+    items = nextItems;
+    layout = nextLayout;
     svg.setAttribute("viewBox", `0 0 ${state.width} ${state.height}`);
     svg.setAttribute("aria-label", `${state.count} cells packed into ${state.width} by ${state.height} pixels. Area is proportional to value.`);
     svg.textContent = "";
@@ -126,8 +138,10 @@ export function mountCellDemo(host, { count = 9, width = 640, height = 380, cont
   };
 
   const pick = (ev) => {
-    const r = svg.getBoundingClientRect();
-    const i = hitTest(layout, ((ev.clientX - r.left) / r.width) * state.width, ((ev.clientY - r.top) / r.height) * state.height);
+    if (!layout) return;
+    const point = cellPickPoint(ev, svg.getBoundingClientRect(), state.width, state.height);
+    if (!point) return;
+    const i = hitTest(layout, point[0], point[1]);
     svg.querySelectorAll(".hit").forEach((n) => n.classList.remove("hit"));
     if (i >= 0) {
       svg.querySelector(`g[data-index="${i}"]`)?.classList.add("hit");
@@ -153,20 +167,27 @@ export function mountCellDemo(host, { count = 9, width = 640, height = 380, cont
   }
   host.append(svg, readout);
   draw();
-  onPalette(draw);
-  return { state, redraw: draw };
+  const offPalette = onPalette(draw);
+  let destroyed = false;
+  const destroy = () => { if (!destroyed) { destroyed = true; offPalette(); } };
+  return { state, redraw: draw, destroy };
 }
 
 /* ---------- D2: glyph font ---------- */
 
-export function mountGlyphDemo(host, { text = "EIDO 5X7", scale = 6, controls = true } = {}) {
+export function mountGlyphDemo(host, options) {
+  const { text, scale, controls } = glyphDemoOptions(options);
+  checkHost(host, "mountGlyphDemo");
   const table = encodeFontTable();
   const canvas = h("canvas", { class: "glyph-canvas", role: "img" });
   const words = h("div", { class: "glyph-words", "aria-live": "polite" });
   const state = { text, scale };
   const draw = () => {
+    const checked = glyphDemoOptions({ text: state.text, scale: state.scale, controls });
+    state.text = checked.text;
+    state.scale = checked.scale;
     const s = state.scale;
-    const chars = [...state.text.slice(0, 24)];
+    const chars = glyphChars(state.text);
     const w = Math.max(1, chars.length) * GLYPH_ADVANCE * s + 2 * s;
     const hgt = (GLYPH_ROWS + 2) * s;
     canvas.width = w;
@@ -192,7 +213,7 @@ export function mountGlyphDemo(host, { text = "EIDO 5X7", scale = 6, controls = 
       const code = fontCode(first);
       const hex = (n) => "0x" + n.toString(16).padStart(8, "0");
       const label = packLabel(state.text);
-      words.textContent = `"${String.fromCharCode(code)}" = [${hex(table[code * 2])}, ${hex(table[code * 2 + 1])}]  ·  label "${state.text.slice(0, 16)}" packs into ${label.words.length} u32: ${[...label.words].map(hex).join(" ")}`;
+      words.textContent = `"${String.fromCharCode(code)}" = [${hex(table[code * 2])}, ${hex(table[code * 2 + 1])}]  ·  label "${glyphChars(state.text, 16).join("")}" packs into ${label.words.length} u32: ${[...label.words].map(hex).join(" ")}`;
     } else words.textContent = "Type something to draw.";
   };
   if (controls) {
@@ -204,6 +225,8 @@ export function mountGlyphDemo(host, { text = "EIDO 5X7", scale = 6, controls = 
   }
   host.append(canvas, words);
   draw();
-  onPalette(draw);
-  return { state, redraw: draw };
+  const offPalette = onPalette(draw);
+  let destroyed = false;
+  const destroy = () => { if (!destroyed) { destroyed = true; offPalette(); } };
+  return { state, redraw: draw, destroy };
 }
