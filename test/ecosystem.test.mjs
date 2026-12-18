@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { cssViolations, htmlTags } from "./helpers/site-guards.mjs";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const siteDir = path.join(repo, "site");
@@ -20,9 +21,10 @@ const places = [...js.matchAll(/\{ id: "([a-z-]+)", code: "[^"]+", name: "[^"]+"
 test("eight places are declared once, each with a standalone target", () => {
   assert.equal(places.length, 8, `expected 8 places, got ${places.map((p) => p.id).join(",")}`);
   assert.equal(new Set(places.map((p) => p.id)).size, 8, "place ids must be unique");
+  const anchors = htmlTags(html).filter((t) => t.name === "a");
   for (const place of places) {
-    assert.ok(html.includes(`data-place-link="${place.id}"`), `home page has no link for ${place.id}`);
-    assert.ok(html.includes(`href="${place.href}"`), `home link for ${place.id} does not match its data href`);
+    assert.ok(anchors.some((a) => a.attrs.get("data-place-link") === place.id && a.attrs.get("href") === place.href),
+      `home page link for ${place.id} does not match its data href`);
     if (/^https:/.test(place.href)) continue;
     const target = path.resolve(siteDir, place.href.split("#")[0]);
     assert.ok(fs.existsSync(target), `${place.id} target ${place.href} does not exist`);
@@ -42,9 +44,7 @@ test("the record derives from the places, not a parallel list", () => {
 
 test("site styles obey the causal bans", () => {
   for (const [name, css] of [["site.css", siteCss], ["ecosystem.css", ecoCss]]) {
-    assert.doesNotMatch(css, /\d(?:\.\d+)?px/, `${name} uses absolute units`);
-    assert.doesNotMatch(css, /@media/, `${name} uses a breakpoint`);
-    assert.doesNotMatch(css, /position:\s*(fixed|absolute|sticky)/, `${name} uses fixed geometry`);
+    assert.deepEqual(cssViolations(css), [], `${name} breaks a style ban`);
   }
   assert.match(ecoCss, /aspect-ratio:\s*var\(--ar-w\)/, "field aspect comes from the projection");
   assert.match(js, /ResizeObserver/, "projection is observer-driven");
@@ -70,12 +70,14 @@ test("every page is woven from one runtime and one thread of navigation", () => 
   for (const page of pages) {
     const rel = path.relative(repo, page);
     const text = fs.readFileSync(page, "utf8");
-    assert.match(text, /<script src="[^"]*assets\/theme\.js"><\/script>/, `${rel} must load theme.js in <head>`);
-    assert.match(text, /<script type="module" src="[^"]*assets\/loom\.js"><\/script>/, `${rel} must load the loom`);
-    assert.match(text, /<nav class="weft-nav" aria-label="Main">/, `${rel} must use the shared thread nav`);
+    const tags = htmlTags(text);
+    const scripts = tags.filter((t) => t.name === "script");
+    assert.ok(scripts.some((t) => /(?:^|\/)assets\/theme\.js$/.test(t.attrs.get("src") || "")), `${rel} must load theme.js in <head>`);
+    assert.ok(scripts.some((t) => t.attrs.get("type") === "module" && /(?:^|\/)assets\/loom\.js$/.test(t.attrs.get("src") || "")), `${rel} must load the loom`);
+    assert.ok(tags.some((t) => t.name === "nav" && t.attrs.get("class") === "weft-nav" && t.attrs.get("aria-label") === "Main"), `${rel} must use the shared thread nav`);
     for (const label of ["Philosophy", "Components", "Harmonic", "Source"]) assert.match(text, new RegExp(`>${label}</a>`), `${rel} nav lacks ${label}`);
-    assert.match(text, /<footer class="coda">/, `${rel} must end with the shared coda`);
-    assert.doesNotMatch(text, /class="(?:site-header|site-footer|hero|card|panel)\b/, `${rel} still uses the old boxed chrome`);
+    assert.ok(tags.some((t) => t.name === "footer" && t.attrs.get("class") === "coda"), `${rel} must end with the shared coda`);
+    assert.ok(!tags.some((t) => /^(?:site-header|site-footer|hero|card|panel)\b/.test(t.attrs.get("class") || "")), `${rel} still uses the old boxed chrome`);
   }
   assert.doesNotMatch(siteCss, /Same visual family as ML Weft/, "shared theme no longer mirrors w3ft.org");
 });
@@ -83,7 +85,8 @@ test("every page is woven from one runtime and one thread of navigation", () => 
 test("no page nests another page in a frame", () => {
   const walk = (d, out = []) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p, out); else if (p.endsWith(".html")) out.push(p); } return out; };
   for (const page of walk(siteDir)) {
-    assert.doesNotMatch(fs.readFileSync(page, "utf8"), /<iframe|<frame|<object|<embed/i, `${path.relative(repo, page)} frames another page; rebuild it on the loom instead`);
+    const framed = htmlTags(fs.readFileSync(page, "utf8")).filter((t) => ["iframe", "frame", "object", "embed"].includes(t.name));
+    assert.deepEqual(framed.map((t) => t.name), [], `${path.relative(repo, page)} frames another page; rebuild it on the loom instead`);
   }
   for (const gone of ["explorer.html", "infographic.html"]) {
     assert.ok(!fs.existsSync(path.join(siteDir, "causal-harmonic", gone)), `causal-harmonic/${gone} was an iframe wrapper and should stay folded into the native pages`);
