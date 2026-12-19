@@ -21,6 +21,7 @@
 import { TIDE_HUE, oklchToRgb, LOOM, TAU, clamp, clamp01, smooth, partialAmps, threadDisplacement, rippleAt, rectReach, frontSpeed, unfoldProgress, frontOrigin, palette, threadGap } from "./loom-core.js";
 import { glyphBit, fontCode, encodeFontTable, GLYPH_COLS, GLYPH_ROWS, GLYPH_ADVANCE } from "../../src/glyph-font.js";
 import { attention } from "../../src/reading-weave.js";
+import { hueDegrees, driveState, rippleSpec, sceneSpec, listenerSpec } from "./loom-inputs.js";
 
 const root = document.documentElement;
 const reducedMQ = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -70,13 +71,13 @@ const repaint = new Set();
 function refreshPalette() {
   pal = palette(S.hue, isLight());
   for (const s of scenes) s.dirty = true;
-  for (const fn of repaint) fn(pal);
+  for (const fn of repaint) { try { fn(pal); } catch (e) { console.error("loom palette listener", e); } }
   kick();
 }
 
 /** Set the site hue in degrees. It is carried to every page for the rest of the visit. */
 export function setHue(deg) {
-  const h = ((Math.round(deg) % 360) + 360) % 360;
+  const h = hueDegrees(deg);
   if (h === S.hue) return;
   S.hue = h;
   root.style.setProperty("--eco-hue", String(h));
@@ -86,7 +87,10 @@ export function setHue(deg) {
 export const getHue = () => S.hue;
 
 /** Let a page feed the medium: amps (array of partial amplitudes) or null to release. */
-export function drive(amps, energy = 0) { S.drive = amps; S.energyHold = clamp01(energy); }
+export function drive(amps, energy = 0) {
+  const next = driveState(amps, energy, LOOM.HARMONICS);
+  S.drive = next.amps; S.energyHold = next.energy;
+}
 
 /** Pointer, scroll and reading signals, all bounded to [0, 1]. */
 export const somatic = () => ({ x: S.pointer?.x ?? null, y: S.pointer?.y ?? null, speed: S.speed, jerk: S.jerk, scroll: S.scroll, restless: attention.restless || 0 });
@@ -112,12 +116,17 @@ function sizeMedium() {
 
 /** Add a ripple at viewport point (x, y). amp ~ 1 for an event, ~0.3 for a gesture. */
 export function ripple(x, y, amp = 1, opts = {}) {
+  const spec = rippleSpec(x, y, amp, opts, {
+    width: Math.max(40, Math.hypot(S.vw, S.vh) * 0.035),
+    speed: frontSpeed(S.vw, S.vh),
+    slowSpeed: frontSpeed(S.vw, S.vh) * 0.55,
+  });
   if (reduced()) return null;
   const r = {
-    x: x + window.scrollX, y: y + window.scrollY, t0: performance.now(), amp,
-    width: opts.width ?? Math.max(40, Math.hypot(S.vw, S.vh) * 0.035),
-    speed: opts.speed ?? frontSpeed(S.vw, S.vh) * (opts.slow ? 0.55 : 1),
-    front: !!opts.front,
+    x: spec.x + window.scrollX, y: spec.y + window.scrollY, t0: performance.now(), amp: spec.amp,
+    width: spec.width,
+    speed: spec.speed,
+    front: spec.front,
   };
   S.ripples.push(r);
   while (S.ripples.length > LOOM.MAX_RIPPLES) S.ripples.shift();
@@ -526,6 +535,7 @@ const sceneRO = typeof ResizeObserver === "function"
  * Returns { invalidate() } to ask for a redraw after input.
  */
 export function scene(canvas, impl) {
+  sceneSpec(canvas, impl);
   const ctx = canvas.getContext("2d");
   if (!ctx) return { invalidate() {} };
   const s = { canvas, ctx, impl, visible: !sceneIO, dirty: true, born: null, w: 0, h: 0 };
@@ -701,9 +711,9 @@ function initGlyphs() {
 
 const hooks = new Set();
 /** Run fn(nowMs, dt) on every frame the loom draws. Returns an unsubscribe. */
-export function onFrame(fn) { hooks.add(fn); kick(); return () => hooks.delete(fn); }
+export function onFrame(fn) { hooks.add(listenerSpec(fn, "onFrame")); kick(); return () => hooks.delete(fn); }
 /** Run fn(palette) whenever theme or hue changes. */
-export function onPalette(fn) { repaint.add(fn); return () => repaint.delete(fn); }
+export function onPalette(fn) { repaint.add(listenerSpec(fn, "onPalette")); return () => repaint.delete(fn); }
 
 let raf = 0, last = 0;
 function frame(nowMs) {
