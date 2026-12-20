@@ -45,7 +45,7 @@
     sharp: { rounding: 0.0,  density: 0.1, hue: 0.05, contrast: 0.01 },
   };
   const style = mixAestheticPresets(presets, { calm: 0.5, sharp: 0.5 });
-  // style.hue is 0 (red). A linear average would give 0.5 (cyan).
+  // style.hue is near 0 (red). A linear average would give 0.5 (cyan).
 
   const card = document.getElementById(&quot;card&quot;);
   card.style.borderRadius = style.rounding * 24 + &quot;px&quot;;
@@ -57,7 +57,7 @@
         <figure class="codeblock tall"><figcaption><span>src/aesthetic-mixer.js<span data-lines></span></span><button class="copy" type="button" data-copy-target="#src-2">Copy</button></figcaption><pre tabindex="0"><code id="src-2" data-src="../../src/aesthetic-mixer.js">Loading src/aesthetic-mixer.js…</code></pre></figure>
       </section>
       <section aria-labelledby="api"><h2 id="api">API</h2><h3>mixAestheticPresets(presets, weights)</h3>
-<table class="api"><thead><tr><th scope="col">Argument</th><th scope="col">Default</th><th scope="col">Meaning</th></tr></thead><tbody><tr><td><code>presets</code></td><td>required</td><td>Object of name → <code>{ rounding, density, hue, contrast }</code>. <code>hue_shift</code> is accepted as an alias for <code>hue</code>. Missing fields count as 0.</td></tr><tr><td><code>weights</code></td><td>none</td><td>Object of name → number. Negative values count as 0 and the rest are normalised to sum to 1. If every weight is 0, the first preset gets all of it.</td></tr><tr><td><code>returns</code></td><td></td><td><code>{ rounding, density, hue, contrast }</code>. Hue is in [0, 1). With no presets you get a fixed default style.</td></tr></tbody></table>
+<table class="api"><thead><tr><th scope="col">Argument</th><th scope="col">Default</th><th scope="col">Meaning</th></tr></thead><tbody><tr><td><code>presets</code></td><td>required</td><td>Object of name → <code>{ rounding, density, hue, contrast }</code>. <code>hue_shift</code> is used when <code>hue</code> is absent. Missing fields count as 0.</td></tr><tr><td><code>weights</code></td><td>none</td><td>Object of name → number. Weights are finite numbers. Negative values count as 0 and the rest are normalised to sum to 1. If every weight is 0 or missing, the first preset gets all of it.</td></tr><tr><td><code>returns</code></td><td></td><td><code>{ rounding, density, hue, contrast }</code>. Hue is in [0, 1). Equal weights on opposite hues cancel and give hue 0. With no presets you get a fixed default style.</td></tr></tbody></table>
 <h3>class AestheticMixer</h3>
 <p>A small stateful wrapper around three built-in slices. <code>setSliceWeight(id, weight)</code> changes one weight. <code>calculateUnifiedAestheticVector()</code> returns the blend.</p><p>Full guide: <a href="https://github.com/Moissanite-Labs/weft-eido/blob/main/docs/philosophy.md">docs/philosophy.md</a> on GitHub.</p></section>
   </main>
