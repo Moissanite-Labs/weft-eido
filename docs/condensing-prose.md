@@ -25,7 +25,7 @@ Three rules keep it honest:
 | 2 | Terse | Notes. Grammar is dropped where meaning survives. |
 | 3 | Caveman | Short, flat words. Grammar is gone. |
 | 4 | TL;DR | Each section folds to a short heading and one line. |
-| 5 | ELI5 | Each section gets a simple explanation. Reached only by clicking an ELI5 button. |
+| 5 | ELI5 | Each section gets a simple explanation. Never reached by skimming. The reader picks it from an ELI5 button or the panel. |
 
 One passage, from section 1 of the overview paper on w3ft.org, at every level:
 
@@ -62,7 +62,7 @@ The page tightens one level at a time, and never loosens on its own. When the re
 | 2 Terse | 0.50 |
 | 3 Caveman | 0.55 |
 
-Each squeeze spends the pressure that caused it: the score drops to 0.20 (`SPENT`). The next level has to be earned with more skimming. Squeezes are at least 1.5 seconds apart (`STEP_GAP`) so each one can be seen. The pure decision is `nextLevel(restless, level, sinceMs, { canFold })`. Automatic squeezing stops at TL;DR. Without sections to fold (`canFold` false), it stops at Caveman.
+Each squeeze spends the pressure that caused it: the score drops to 0.20 (`SPENT`). The next level has to be earned with more skimming. Squeezes are more than 1.5 seconds apart (`STEP_GAP`, checked every 200 ms) so each one can be seen. The pure decision is `nextLevel(restless, level, sinceMs, { canFold })`. Automatic squeezing stops at TL;DR. Without sections to fold (`canFold` false), it stops at Caveman.
 
 The **per-passage rule**: an automatic squeeze only affects passages that do not carry the `attn-read` class (the reading score adds it when a passage was read). A passage the reader read keeps the level it had. The page ends up as a map of how it was read, and the panel says how many passages stayed as they were.
 
@@ -70,13 +70,13 @@ The reader moves the ladder by hand from the panel: picking a level sets every p
 
 ## 4. Peek and the ≈ marker
 
-A condensed passage ends with ≈. Press and hold it for 350 ms and a card appears with the passage as written, labelled "As written". Release to close it. Moving more than 8 pixels, scrolling, or pressing Escape cancels. Links and buttons inside a passage are not affected. The card is pointer-driven; the panel and the full-prose button are the keyboard route to the original text.
+A condensed passage ends with ≈. Press and hold it for 350 ms and a card appears with the passage as written, labelled "As written". Release to close it. Moving more than 8 pixels before the card appears cancels the hold. Scrolling closes it. Escape closes it when the panel is built (`panel` is not `false`). Links and buttons inside a passage are not affected. The card is pointer-driven; the panel and the full-prose button are the keyboard route to the original text.
 
 ## 5. TL;DR, ELI5 and the wandering button
 
 At TL;DR each section folds to its short heading and one line. An ELI5 button sits at the end of the page. If the reader keeps skimming at TL;DR and restlessness reaches 0.40 (`WANDER_AT`), a floating copy of the button follows the cursor, lazily, with a wobble. It stops when the cursor stops or comes within 70 pixels, so it can be clicked. On touch screens it appears above the panel and does not move. Under reduced motion it does not appear; the button at the end of the page and the panel rung still work.
 
-Clicking either button goes to level 5. ELI5 is never reached by skimming alone.
+Clicking either button goes to level 5. The panel rung and `setLevel(5)` reach it too. ELI5 is never reached by skimming alone.
 
 ## 6. The morph
 
@@ -121,7 +121,7 @@ Words compare lower-case with punctuation removed (`wordKey`). Passages off scre
 | `eli5` | section id → string | The text shown at level 5. |
 | `source` | any | Ignored at runtime. `skeleton` fills it so a writer can see the original text. Remove it before publishing if size matters. |
 
-A section folds only if it has all three of `headings`, `tldr` and `eli5` (with `eli5: false`, `eli5` is not needed). The strings are HTML and go in through `innerHTML`. Keep them to inline tags (`em`, `strong`, `code`, `a`) and serve the file from your own origin. `validateCondensed` rejects script tags and event handlers.
+A section folds only if it has all three of `headings`, `tldr` and `eli5` (with `eli5: false`, `eli5` is not needed). The strings are HTML and go in through `innerHTML`. Keep them to inline tags (`em`, `strong`, `code`, `a`) and serve the file from your own origin. `validateCondensed` rejects empty strings, script, iframe, object and embed tags, event handlers, and `javascript:` URLs.
 
 ### The hashing rule
 
@@ -155,7 +155,7 @@ A section is an element matching `sections` inside `article`, with a heading mat
    });
    ```
 
-   An empty list means: the structure is right, every key exists on the page, no passage or section is missing, each level is no longer than the one before, TL;DR is at most 15 words and ELI5 at most 40.
+   An empty list means: the structure is right, every key exists on the page, no passage or section is missing, each passage level is no longer than the one before, TL;DR is at most 15 words and ELI5 at most 40. Heading lengths are not checked.
 4. **Look.** Open the page at `?condense=1` through `?condense=5` and read each level.
 
 ### A prompt for drafting the variants
@@ -227,11 +227,11 @@ and call `loadCondensed(document.getElementById("condensed"))`.
 
 ### `loadCondensed(source?, { optional = true })`
 
-Returns a promise for the parsed data. `source` is a URL (default `condensed.json` beside the page) or a `<script type="application/json">` element. It resolves to `null` on a 404, a network error or bad JSON. With `optional: false` it rejects instead.
+Returns a promise for the parsed data. `source` is a URL (default `condensed.json` beside the page) or a `<script type="application/json">` element. It resolves to `null` on a 404, a network error, bad JSON, or parsed data with no `blocks` field. With `optional: false` it rejects instead.
 
 ### `setupCondense(data, reading, options)`
 
-`reading` is the handle from `setupReadingWeave`. It needs `blocks`, a `restless` getter and `calm(to)`; `recount(el)` is used when present. Returns `{ level, setLevel(n), reset(), destroy() }`, or `null` if no passage on the page has variants.
+`reading` is the handle from `setupReadingWeave`. It needs `blocks`, a `restless` getter and `calm(to)`; `recount(el)` is used when present. Returns `{ level, setLevel(n), reset(), destroy() }`, or `null` if the data or the reading handle is unusable, or no passage on the page has variants.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -245,7 +245,7 @@ Returns a promise for the parsed data. `source` is a URL (default `condensed.jso
 | `eli5` | `true` | `false` removes level 5, its buttons and the wandering button. |
 | `params` | `true` | Reads `?condense=N` and `?attn` from the URL. A `URLSearchParams` uses yours; `false` ignores the URL. |
 | `header` | `".site-header"` | A fixed header to keep content clear of. |
-| `scroller` | `window` | The scrolling element, if the page does not scroll the window. |
+| `scroller` | `null` (the window) | The scrolling element, if the page does not scroll the window. |
 | `noun` | `"paper"` | What the panel calls the page. |
 
 The handle: `level` is the current level (0 to 5); `setLevel(n)` does what picking a rung does; `reset()` goes to full prose; `destroy()` stops everything, removes what the module added and restores the original text.
@@ -276,22 +276,22 @@ What is kept in `localStorage` (with the default prefix): `eido-condense:<pathna
 | Selector | What |
 | --- | --- |
 | `html[data-condense="0"…"5"]` | The level the page shows. |
-| `html.cx-folded` | Sections are folded (levels 4 and 5). |
+| `html.cx-folded`, `html.cx-unfolding` | Sections are folded (levels 4 and 5); the fade while folding changes. |
 | `html.cx-off` | The reader switched condensing off. |
 | `html.cx-wandering` | The floating ELI5 button is actively wandering. |
 | `.cx-condensed` | A condensed passage (carries the ≈ marker). `data-cx` holds the level name. |
 | `.cx-editing` | A passage is actively morphing words between levels. |
 | `.cx-section`, `.cx-head`, `.cx-sum` | A foldable section, its heading, its summary line. |
-| `.cx-w`, `.cx-strike`, `.cx-gone`, `.cx-new`, `.cx-inked` | Morph states of a word. |
+| `.cx-w`, `.cx-box`, `.cx-strike`, `.cx-gone`, `.cx-new`, `.cx-inked` | Morph states of a word. |
 | `.cx-peek`, `.cx-peeking` | The "as written" card; the passage being peeked. |
 | `.cx-eli5`, `.cx-eli5-f`, `.cx-eli5-slot`, `.cx-eli5-float` | The ELI5 button, the floating copy, and their containers. |
 | `.cx-ui`, `.cx-ladder`, `.cx-rung`, `.cx-badge`, `.cx-map` | The panel. Its chrome (`.attn-*`) comes from `reading-weave.css`. |
 
-Tokens: `--eido-ink`, `--eido-muted`, `--eido-paper`, `--eido-line`, `--eido-accent` (the tint of new words, the ≈ and the active rung), `--eido-strike` (struck words), `--eido-font-ui`, `--eido-radius`. `condense.css` gives them low-priority defaults and a dark scheme under `prefers-color-scheme`; set them on `:root` to override.
+Tokens: `--eido-ink`, `--eido-muted`, `--eido-paper`, `--eido-line`, `--eido-accent` (the tint of new words, the ≈ and the active rung), `--eido-strike` (struck words), `--eido-font-ui`, `--eido-font-mono`, `--eido-radius`. `condense.css` gives them low-priority defaults and a dark scheme under `prefers-color-scheme`; set them on `:root` to override.
 
 ## 13. Review parameters
 
-- `?condense=N` opens the page at level N (0 to 5). Every passage goes to at most level 3.
+- `?condense=N` opens the page at level N (0 to 5), clamped to the highest level the page has: 3 with no sections to fold, 4 with `eli5: false`. Every passage goes to at most level 3.
 - `?attn` shows raw numbers in the panel.
 - `?restless=0.9` (from the reading score) pins the score so the page squeezes on its own for review.
 
