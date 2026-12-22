@@ -11,9 +11,12 @@ Thanks for helping. Eido is small on purpose: a philosophy and a few modules tha
 - **Accessible by default.** Controls work with pointer and keyboard, expose their value to assistive technology, and
   respect `prefers-reduced-motion`.
 - **Show it on the site.** Every module in `src/` has a page in `site/components/` with an isolated demo, a snippet
-  that works when pasted, and its source. `npm test` checks this, along with every link on the site and the
-  `condensed.json` for the philosophy page. If you change a passage on `site/philosophy.html`, update its entry in
-  `site/condensed.json` (see [docs/condensing-prose.md](docs/condensing-prose.md)).
+  that works when pasted, and its source. `npm test` checks that the page exists and is linked from the components
+  index, that relative links and imports in `site/` resolve, that pages carry a title, a main landmark, and the
+  shared stylesheet, and that `site/condensed.json` matches the philosophy page. It does not check the demo, the
+  snippet, or the source shown on the page. Check those yourself. If you change a passage on
+  `site/philosophy.html`, update its entry in `site/condensed.json` (see
+  [docs/condensing-prose.md](docs/condensing-prose.md)).
 - **Say what is implemented.** `docs/philosophy.md` marks each idea as implemented here, implemented in Weft, or
   design. Keep those labels honest when you change things.
 
@@ -27,8 +30,15 @@ the PR. A maintainer will update the vendored copy in
 
 1. Fork, branch from `main`, and keep each PR to one concern.
 2. Run `npm test`.
-3. Sign off every commit with `git commit -s` ([Developer Certificate of Origin](https://developercertificate.org/)).
-4. `main` needs one approving review, passing `test` and `dco` checks, and linear history.
+3. Sign off every non-merge commit with `git commit -s`
+   ([Developer Certificate of Origin](https://developercertificate.org/)). The sign-off address must equal the
+   commit author address. The only exemption is a Dependabot commit in a pull request Dependabot opened.
+4. `main` needs one approving review, passing `test` and `dco` checks at the exact head, and linear history.
+   Reviews go stale on a new push, the last push needs approval from someone other than its author, review
+   threads must be resolved, and only squash and rebase merges are allowed. The copy in
+   `.github/rulesets/main.json` lists a repository role bypass actor. The live ruleset read on 2026-12-22 has
+   no bypass actor. Treat the live ruleset as the record and the copy as stale on that point.
 
-Contributions are accepted under the licenses in [NOTICE](NOTICE): code under Apache-2.0 and docs under CC BY 4.0.
+Contributions are accepted under the licenses in [NOTICE](NOTICE): code under Apache-2.0 and docs under CC BY 4.0,
+with the CC BY-NC 4.0 exception for four recorded media files that NOTICE names.
 Report security issues as described in [SECURITY.md](SECURITY.md).
