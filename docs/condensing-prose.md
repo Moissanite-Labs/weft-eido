@@ -287,7 +287,7 @@ What is kept in `localStorage` (with the default prefix): `eido-condense:<pathna
 | `.cx-eli5`, `.cx-eli5-f`, `.cx-eli5-slot`, `.cx-eli5-float` | The ELI5 button, the floating copy, and their containers. |
 | `.cx-ui`, `.cx-ladder`, `.cx-rung`, `.cx-badge`, `.cx-map` | The panel. Its chrome (`.attn-*`) comes from `reading-weave.css`. |
 
-Tokens: `--eido-ink`, `--eido-muted`, `--eido-paper`, `--eido-line`, `--eido-accent` (the tint of new words, the ≈ and the active rung), `--eido-strike` (struck words), `--eido-font-ui`, `--eido-radius`. `condense.css` gives them low-priority defaults and a dark scheme under `prefers-color-scheme`; set them on `:root` to override.
+Tokens: `--eido-ink`, `--eido-muted`, `--eido-paper`, `--eido-line`, `--eido-accent` (the tint of new words, the ≈ and the active rung), `--eido-strike` (struck words), `--eido-font-ui`, `--eido-font-mono`, `--eido-radius`. `condense.css` gives them low-priority defaults and a dark scheme under `prefers-color-scheme: dark` or `data-theme="dark"` on `<html>`; set them on `:root` to override.
 
 ## 13. Review parameters
 
