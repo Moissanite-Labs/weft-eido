@@ -48,9 +48,6 @@
 .eco-places strong { display: block; font-size: 1rem; }
 .eco-places small { color: var(--muted); font-size: 0.8rem; }
 html.reduced-motion .eco-places a { transition: none; }
-@media (prefers-reduced-motion: reduce) {
-  .eco-places a { transition: none; }
-}
 
 .eco-console {
   display: grid;
