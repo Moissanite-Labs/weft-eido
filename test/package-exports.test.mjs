@@ -9,6 +9,27 @@ import test from "node:test";
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const entries = Object.entries(pkg.exports);
 
+// The subpaths a consumer may import. This list is written out here, not
+// read from package.json, so deleting a subpath from the exports map fails
+// this test instead of shrinking what the checks below cover. Removing or
+// renaming a subpath on purpose means updating this list in the same change.
+const expectedSubpaths = [
+  "./aesthetic-mixer",
+  "./cell-layout",
+  "./condense",
+  "./condense.css",
+  "./glyph-font",
+  "./package.json",
+  "./reading-weave",
+  "./reading-weave.css",
+  "./research-explainer",
+  "./simplex-pad",
+];
+
+test("the exports map keeps every expected subpath", () => {
+  assert.deepEqual(Object.keys(pkg.exports).sort(), expectedSubpaths);
+});
+
 test("every exports target is a file in the repo", () => {
   assert.ok(entries.length > 0, "package.json defines no exports");
   for (const [subpath, target] of entries) {
