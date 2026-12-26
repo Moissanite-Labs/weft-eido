@@ -154,3 +154,16 @@ test("print uses the light palette and hides screen chrome", () => {
     assert.ok(print[1].includes(sel), `print hides ${sel}`);
   }
 });
+
+test("forced colours keep control edges and pressed state", () => {
+  const css = fs.readFileSync(path.join(siteDir, "assets", "site.css"), "utf8");
+  const forced = css.match(/@media \(forced-colors: active\) \{([\s\S]*?)\n\}/);
+  assert.ok(forced, "site.css carries a forced-colours block");
+  // Forced colours mode drops box shadows, and the pill edge is an inset
+  // shadow, so controls need a real border in a system colour.
+  assert.match(forced[1], /\.btn[^}]*border: var\(--hair\) solid ButtonText/, "controls keep an edge");
+  // Pressed state is background and shadow colour only outside this block.
+  assert.match(forced[1], /aria-pressed="true"[^}]*outline: var\(--hair\) solid Highlight/, "pressed state stays visible");
+  assert.match(forced[1], /\.segmented button\.is-active/, "active segmented button stays visible");
+  assert.match(forced[1], /th, td[^}]*border-block-end: var\(--hair\) solid CanvasText/, "table rows keep a line");
+});
