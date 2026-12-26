@@ -344,3 +344,41 @@ html:root[data-theme] {
 /* Condensing state hooks (src/condense.js). */
 .cx-editing { user-select: none; }
 html.cx-wandering { pointer-events: auto; }
+
+/* Print: paper gets the light palette, whatever theme is on screen.
+   Browsers drop page backgrounds by default, so dark-theme ink would
+   print near-white on white. Values match :root[data-theme="light"]. */
+@media print {
+  :root {
+    --bg: oklch(0.972 0.014 var(--h-node));
+    --bg-2: oklch(0.945 0.016 var(--h-node));
+    --surface: oklch(0.99 0.008 var(--h-node));
+    --surface-2: oklch(0.955 0.014 var(--h-node));
+    --ink: oklch(0.245 0.045 var(--h-ink));
+    --ink-2: oklch(0.36 0.04 var(--h-ink));
+    --muted: oklch(0.5 0.03 var(--h-ink));
+    --line: oklch(0.245 0.045 var(--h-ink) / 0.13);
+    --line-2: oklch(0.245 0.045 var(--h-ink) / 0.28);
+    --accent: oklch(0.54 0.12 var(--h-crest));
+    --accent-strong: oklch(0.42 0.1 var(--h-crest));
+    --accent-2: oklch(0.58 0.145 var(--h-trough));
+    --accent-3: oklch(0.52 0.1 var(--h-node));
+    --wash: oklch(0.54 0.12 var(--h-crest) / 0.1);
+    --link: oklch(0.47 0.11 var(--h-crest));
+    --code-bg: oklch(0.94 0.016 var(--h-node) / 0.85);
+    --code-line: oklch(0.245 0.045 var(--h-ink) / 0.12);
+    --code-ink: oklch(0.36 0.07 var(--h-crest));
+    --ok: oklch(0.48 0.1 calc(var(--eco-hue) - 48));
+    --alert: oklch(0.5 0.14 var(--h-trough));
+    --alert-soft: oklch(0.58 0.145 var(--h-trough) / 0.08);
+    --alert-line: oklch(0.58 0.145 var(--h-trough) / 0.45);
+    --gold-flat: oklch(0.52 0.1 var(--h-node));
+    color-scheme: light;
+  }
+  body { background: #fff; }
+  .skip, .weft-nav, .controls, button, input { display: none !important; }
+  /* The loom medium carries an inline display, so this needs !important. */
+  .medium { display: none !important; }
+  h1, h2, h3, canvas, svg { break-inside: avoid; }
+  h1, h2, h3 { break-after: avoid; }
+}
