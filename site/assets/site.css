@@ -5,7 +5,11 @@
    nothing here is positioned out of flow: the medium is the only fixed layer,
    and loom.js owns it. */
 
-@view-transition { navigation: auto; }
+/* Page changes animate only for readers who have not asked for reduced
+   motion. The reduced-motion class theme.js sets cannot reach this rule. */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+}
 
 /* The tide palette. Colour is set in OKLCH so equal steps look equal, and
    everything turns with one number, --eco-hue (the crest). The trough sits

@@ -215,3 +215,12 @@ test("a run of window resize events re-sizes the loom once, and unchanged sizes 
   // The column tables depend on viewport width alone.
   assert.match(loom, /function cacheColumns\(\) \{\n  if \(S\.vw === columnsVw\) return;/);
 });
+
+test("view transitions stay off under reduced motion", () => {
+  const css = fs.readFileSync(path.join(siteDir, "assets", "site.css"), "utf8");
+  const live = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const rules = [...live.matchAll(/@view-transition\b/g)];
+  assert.ok(rules.length >= 1, "site.css should opt into view transitions");
+  const guarded = live.match(/@media\s*\(prefers-reduced-motion:\s*no-preference\)\s*\{\s*@view-transition\s*\{[^}]*\}\s*\}/g) || [];
+  assert.equal(guarded.length, rules.length, "every @view-transition rule needs a no-preference guard");
+});
