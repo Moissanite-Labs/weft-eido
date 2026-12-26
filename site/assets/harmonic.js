@@ -278,6 +278,15 @@ function initRoughness() {
   canvas.addEventListener("pointermove", (ev) => setProbe(toAlpha(ev)));
   canvas.addEventListener("pointerleave", () => setProbe(null));
   canvas.addEventListener("pointerdown", (ev) => setProbe(toAlpha(ev)));
+  // Keyboard moves route through setProbe too, so a key that would not
+  // change the probe (clamped at an end) rests like a same-state pointer
+  // move instead of repainting.
+  canvas.addEventListener("keydown", (ev) => {
+    const dir = { ArrowLeft: -1, ArrowRight: 1 }[ev.key];
+    if (!dir) return;
+    ev.preventDefault();
+    setProbe(clamp((probe ?? 1.5) + dir * (ev.shiftKey ? 0.1 : 0.01), A0, A1));
+  });
 
   const handle = scene(canvas, {
     frame(ctx, { t, dt, w, h, pal, reduced: still }) {
@@ -459,6 +468,14 @@ function initTongues() {
   const toProbe = (ev) => { const r = canvas.getBoundingClientRect(); const next = { omega: clamp01((ev.clientX - r.left) / r.width), K: clamp01(1 - (ev.clientY - r.top) / r.height) }; if (next.omega === probe.omega && next.K === probe.K) return; probe = next; handle.invalidate(); };
   canvas.addEventListener("pointermove", toProbe);
   canvas.addEventListener("pointerdown", toProbe);
+  canvas.addEventListener("keydown", (ev) => {
+    const step = ev.shiftKey ? 0.1 : 0.01;
+    const move = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] }[ev.key];
+    if (!move) return;
+    ev.preventDefault();
+    probe = { omega: clamp01(probe.omega + move[0]), K: clamp01(probe.K + move[1]) };
+    handle.invalidate();
+  });
   onPalette(() => { done = 0; });
 
   const handle = scene(canvas, {
