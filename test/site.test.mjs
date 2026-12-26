@@ -154,3 +154,20 @@ test("print uses the light palette and hides screen chrome", () => {
     assert.ok(print[1].includes(sel), `print hides ${sel}`);
   }
 });
+
+test("forced colours keep control edges and pressed state", () => {
+  const css = fs.readFileSync(path.join(siteDir, "assets", "site.css"), "utf8");
+  const forced = css.match(/@media \(forced-colors: active\) \{([\s\S]*?)\n\}/);
+  assert.ok(forced, "site.css carries a forced-colours block");
+  // Forced colours mode drops box shadows, and the pill edge is an inset
+  // shadow, so controls need a real border in a system colour.
+  assert.match(forced[1], /\.btn[^}]*border: var\(--hair\) solid ButtonText/, "controls keep an edge");
+  // Pressed state is background and shadow colour only outside this block.
+  assert.match(forced[1], /aria-pressed="true"[^}]*border: calc\(2 \* var\(--hair\)\) solid Highlight/, "pressed state stays visible");
+  // Selection must not take the outline, or a focused selected control
+  // looks the same as an unfocused one. Focus keeps its outer outline.
+  assert.doesNotMatch(forced[1], /aria-pressed="true"[^}]*outline/, "selected rule leaves the outline to focus");
+  assert.match(forced[1], /:focus-visible \{[^}]*outline: 0\.125rem solid Highlight;[^}]*outline-offset: 0\.2rem/, "focus keeps a distinct outer outline");
+  assert.match(forced[1], /\.segmented button\.is-active/, "active segmented button stays visible");
+  assert.match(forced[1], /th, td[^}]*border-block-end: var\(--hair\) solid CanvasText/, "table rows keep a line");
+});

@@ -345,6 +345,35 @@ html:root[data-theme] {
 .cx-editing { user-select: none; }
 html.cx-wandering { pointer-events: auto; }
 
+/* Forced colours: the browser drops box shadows and replaces author
+   colours with the reader's palette, so the pill edges, the pressed
+   state, and the hairline separators drawn as shadows above would
+   vanish. Restate them with real borders in system colours. */
+@media (forced-colors: active) {
+  .btn, .chip, .copy, .badge, .segmented, .segmented button {
+    border: var(--hair) solid ButtonText;
+  }
+  /* Selection takes the border, focus keeps the outline. An outline on
+     the selected rule would override :focus-visible above and make a
+     focused selected control look the same as an unfocused one. */
+  .btn[aria-pressed="true"], .chip[aria-pressed="true"], .btn-primary,
+  .segmented button.is-active, .copy[data-state="copied"] {
+    border: calc(2 * var(--hair)) solid Highlight;
+  }
+  :focus-visible {
+    outline: 0.125rem solid Highlight;
+    outline-offset: 0.2rem;
+  }
+  hr { border-block-start: var(--hair) solid CanvasText; background: none; }
+  th, td, .codeblock figcaption, .kpi, .lines a, .coda {
+    border-block-end: var(--hair) solid CanvasText;
+  }
+  .toc, .scrollbox { border-inline-start: var(--hair) solid CanvasText; }
+  .note, .provenance, .lyrics li[data-now] {
+    border-inline-start: 0.15rem solid Highlight;
+  }
+}
+
 /* Print: paper gets the light palette, whatever theme is on screen.
    Browsers drop page backgrounds by default, so dark-theme ink would
    print near-white on white. Values match :root[data-theme="light"]. */
