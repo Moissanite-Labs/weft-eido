@@ -167,3 +167,15 @@ test("forced colours keep control edges and pressed state", () => {
   assert.match(forced[1], /\.segmented button\.is-active/, "active segmented button stays visible");
   assert.match(forced[1], /th, td[^}]*border-block-end: var\(--hair\) solid CanvasText/, "table rows keep a line");
 });
+
+test("more contrast strengthens muted text, lines, and links", () => {
+  const css = fs.readFileSync(path.join(siteDir, "assets", "site.css"), "utf8");
+  const block = css.match(/@media \(prefers-contrast: more\) \{([\s\S]*?)\n\}/);
+  assert.ok(block, "site.css carries a prefers-contrast block");
+  // Both themes need their own values: dark muted steps up in lightness,
+  // light muted steps down, and the light hairlines gain opacity.
+  assert.match(block[1], /--muted:\s*oklch\(0\.82 /, "dark muted steps up");
+  assert.match(block[1], /:root\[data-theme="light"\][^}]*--muted:\s*oklch\(0\.38 /, "light muted steps down");
+  assert.match(block[1], /--line:\s*oklch\(0\.245 0\.045 var\(--h-ink\) \/ 0\.4\)/, "light hairlines gain opacity");
+  assert.match(block[1], /a \{[^}]*text-decoration-color: currentColor/, "link underlines take the link colour");
+});

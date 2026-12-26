@@ -345,6 +345,30 @@ html:root[data-theme] {
 .cx-editing { user-select: none; }
 html.cx-wandering { pointer-events: auto; }
 
+/* More contrast, when the reader asks for it: muted text, hairlines,
+   links, and the focus colour step up in both themes. The palette
+   tokens carry the change, so every rule that reads them follows. */
+@media (prefers-contrast: more) {
+  :root {
+    --muted: oklch(0.82 0.02 var(--h-ink));
+    --line: oklch(0.965 0.012 var(--h-ink) / 0.35);
+    --line-2: oklch(0.965 0.012 var(--h-ink) / 0.55);
+    --code-line: oklch(0.965 0.012 var(--h-ink) / 0.35);
+  }
+  :root[data-theme="light"] {
+    --muted: oklch(0.38 0.035 var(--h-ink));
+    --line: oklch(0.245 0.045 var(--h-ink) / 0.4);
+    --line-2: oklch(0.245 0.045 var(--h-ink) / 0.6);
+    --accent: oklch(0.42 0.12 var(--h-crest));
+    --link: oklch(0.38 0.11 var(--h-crest));
+    --code-line: oklch(0.245 0.045 var(--h-ink) / 0.4);
+  }
+  a {
+    text-decoration-color: currentColor;
+    text-decoration-thickness: calc(2 * var(--hair));
+  }
+}
+
 /* Forced colours: the browser drops box shadows and replaces author
    colours with the reader's palette, so the pill edges, the pressed
    state, and the hairline separators drawn as shadows above would
