@@ -967,6 +967,26 @@ function initCopy() {
     btn._t = setTimeout(() => { btn.textContent = label; delete btn.dataset.state; if (latest()) status.textContent = ""; }, 1800);
   });
 }
+function initRangeText() {
+  // A slider prints a formatted value in its <output>: off, 1/60, 0.0%,
+  // 512². Without this, assistive technology states the raw number in
+  // the input instead. Copy the printed text into aria-valuetext, and
+  // watch the output so writes from page scripts follow. An empty output
+  // removes the attribute. Seek bars have no output and keep the raw
+  // value for now.
+  for (const input of document.querySelectorAll('input[type="range"]')) {
+    const out = (input.id && document.querySelector(`output[for="${input.id}"]`))
+      || (input.dataset.range && document.querySelector(`output[data-range-output="${input.dataset.range}"]`));
+    if (!out) continue;
+    const sync = () => {
+      const text = out.textContent.trim();
+      if (text) input.setAttribute("aria-valuetext", text);
+      else input.removeAttribute("aria-valuetext");
+    };
+    sync();
+    new MutationObserver(sync).observe(out, { childList: true, characterData: true, subtree: true });
+  }
+}
 async function initSources() {
   // In parallel: the last block on a page does not wait for the ones before it.
   await Promise.all([...document.querySelectorAll("code[data-src]")].map(async (code) => {
@@ -1022,6 +1042,7 @@ function boot() {
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { last = 0; kick(); } });
   initTheme();
   initCopy();
+  initRangeText();
   initSources();
   initTelemetry();
   const mainEl = document.getElementById("main");
