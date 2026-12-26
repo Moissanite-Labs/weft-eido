@@ -353,11 +353,16 @@ html.cx-wandering { pointer-events: auto; }
   .btn, .chip, .copy, .badge, .segmented, .segmented button {
     border: var(--hair) solid ButtonText;
   }
+  /* Selection takes the border, focus keeps the outline. An outline on
+     the selected rule would override :focus-visible above and make a
+     focused selected control look the same as an unfocused one. */
   .btn[aria-pressed="true"], .chip[aria-pressed="true"], .btn-primary,
   .segmented button.is-active, .copy[data-state="copied"] {
-    border-color: Highlight;
-    outline: var(--hair) solid Highlight;
-    outline-offset: calc(-2 * var(--hair));
+    border: calc(2 * var(--hair)) solid Highlight;
+  }
+  :focus-visible {
+    outline: 0.125rem solid Highlight;
+    outline-offset: 0.2rem;
   }
   hr { border-block-start: var(--hair) solid CanvasText; background: none; }
   th, td, .codeblock figcaption, .kpi, .lines a, .coda {
