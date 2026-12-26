@@ -228,3 +228,19 @@ test("sliders state the printed value, not the raw number", () => {
   assert.match(js, /new MutationObserver\(sync\)/, "later output writes follow");
   assert.match(js, /\n  initRangeText\(\);/, "the sync runs at boot");
 });
+
+test("the probe figures move from the keyboard", () => {
+  // The roughness and tongues probes have no slider, so the canvas itself
+  // takes focus and the arrow keys move the same probe the pointer sets.
+  const html = fs.readFileSync(path.join(siteDir, "causal-harmonic", "index.html"), "utf8");
+  for (const id of ["rough-stage", "tongue-stage"]) {
+    const tag = html.match(new RegExp(`<canvas[^>]*id="${id}"[^>]*>`))?.[0] || "";
+    assert.match(tag, /tabindex="0"/, `${id} takes keyboard focus`);
+    assert.match(tag, /arrow keys to move the probe/, `${id} label says how to move the probe`);
+  }
+  const js = fs.readFileSync(path.join(siteDir, "assets", "harmonic.js"), "utf8");
+  assert.equal((js.match(/canvas\.addEventListener\("keydown"/g) || []).length, 2, "both probes handle keys");
+  assert.match(js, /probe \?\? 1\.5/, "roughness keys start from the resting probe");
+  assert.match(js, /ArrowUp: \[0, step\]/, "tongues keys move coupling as well as drive");
+  assert.match(js, /ev\.shiftKey \? 0\.1 : 0\.01/, "shift takes the coarse step");
+});
