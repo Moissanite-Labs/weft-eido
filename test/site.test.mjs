@@ -179,3 +179,22 @@ test("more contrast strengthens muted text, lines, and links", () => {
   assert.match(block[1], /--line:\s*oklch\(0\.245 0\.045 var\(--h-ink\) \/ 0\.4\)/, "light hairlines gain opacity");
   assert.match(block[1], /a \{[^}]*text-decoration-color: currentColor/, "link underlines take the link colour");
 });
+
+test("the browser bar follows the resolved theme", () => {
+  // Every page states the dark ground, which is also the no-script theme,
+  // and loads theme.js after the tag so it can correct the tag pre-paint.
+  for (const f of htmlFiles) {
+    const html = fs.readFileSync(f, "utf8");
+    const tag = html.indexOf('<meta name="theme-color" content="#070f19">');
+    assert.ok(tag >= 0, `${path.relative(repo, f)} states the dark theme colour`);
+    assert.ok(tag < html.indexOf("assets/theme.js"), `${path.relative(repo, f)} states it before theme.js`);
+  }
+  // Both scripts write the same pair, so a stored choice that disagrees
+  // with the system still gets the bar that matches the page.
+  for (const name of ["theme.js", "loom.js"]) {
+    const js = fs.readFileSync(path.join(siteDir, "assets", name), "utf8");
+    assert.match(js, /meta\[name="theme-color"\]/, `${name} finds the tag`);
+    assert.ok(js.includes('"#faf5eb"'), `${name} writes the light ground`);
+    assert.ok(js.includes('"#070f19"'), `${name} writes the dark ground`);
+  }
+});
