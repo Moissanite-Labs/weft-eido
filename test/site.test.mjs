@@ -140,3 +140,17 @@ test("view transitions stay off under reduced motion", () => {
   const guarded = live.match(/@media\s*\(prefers-reduced-motion:\s*no-preference\)\s*\{\s*@view-transition\s*\{[^}]*\}\s*\}/g) || [];
   assert.equal(guarded.length, rules.length, "every @view-transition rule needs a no-preference guard");
 });
+
+test("print uses the light palette and hides screen chrome", () => {
+  const css = fs.readFileSync(path.join(siteDir, "assets", "site.css"), "utf8");
+  const print = css.match(/@media print \{([\s\S]*)\}\s*$/);
+  assert.ok(print, "site.css carries a print block");
+  // Dark-theme ink is near-white and browsers drop backgrounds in print,
+  // so the print block must restate the light ink and ground values.
+  assert.match(print[1], /--ink:\s*oklch\(0\.245 /, "print ink is the light value");
+  assert.match(print[1], /--bg:\s*oklch\(0\.972 /, "print ground is the light value");
+  assert.match(print[1], /color-scheme:\s*light/, "print colour scheme is light");
+  for (const sel of [".skip", ".weft-nav", ".controls", "button", "input", ".medium"]) {
+    assert.ok(print[1].includes(sel), `print hides ${sel}`);
+  }
+});
