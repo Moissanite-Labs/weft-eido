@@ -734,6 +734,11 @@ function applyTheme(pref) {
   const resolved = pref === "light" || pref === "dark" ? pref : lightMQ.matches ? "light" : "dark";
   root.setAttribute("data-pref", pref);
   root.setAttribute("data-theme", resolved);
+  // Keep the browser bar on the resolved theme. theme.js writes the same
+  // pair before first paint; the values are the --bg grounds at the
+  // default hue.
+  const bar = document.querySelector('meta[name="theme-color"]');
+  if (bar) bar.setAttribute("content", resolved === "light" ? "#faf5eb" : "#070f19");
   for (const btn of document.querySelectorAll("[data-theme-toggle]")) {
     btn.textContent = pref === "system" ? "auto" : pref;
     btn.setAttribute("aria-label", `Theme: ${pref}. Activate to change.`);
