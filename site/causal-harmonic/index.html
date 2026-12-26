@@ -54,7 +54,7 @@
         <button class="chip" type="button" data-timbre="1" aria-pressed="true">harmonic partials</button>
         <button class="chip" type="button" data-timbre="1.08" aria-pressed="false">stretched partials</button>
       </div>
-      <canvas class="stage tall" id="rough-stage" data-press role="img" aria-label="Sensory roughness against interval ratio, computed live, with its wells labelled by ratio."></canvas>
+      <canvas class="stage tall" id="rough-stage" data-press tabindex="0" role="img" aria-label="Sensory roughness against interval ratio, computed live, with its wells labelled by ratio. Focus and use the left and right arrow keys to move the probe; the numbers follow as text."></canvas>
       <p class="numbers" id="rough-numbers"></p>
       <p class="quiet">Stretch the partials and the wells move off the just ratios: the right tuning follows the timbre.</p>
     </section>
@@ -73,7 +73,7 @@
     <section class="movement" aria-labelledby="tongues">
       <h2 id="tongues">Arnold tongues</h2>
       <p>One oscillator, kicked once a turn. Where its winding number holds at a ratio, it is locked; the bright tongues are the ratios, widening as the kick grows. Move across the map: the line is the devil's staircase at that kick.</p>
-      <canvas class="stage tall" id="tongue-stage" data-press role="img" aria-label="Winding number of the sine circle map over drive and coupling, computed row by row."></canvas>
+      <canvas class="stage tall" id="tongue-stage" data-press tabindex="0" role="img" aria-label="Winding number of the sine circle map over drive and coupling, computed row by row. Focus and use the arrow keys to move the probe; the numbers follow as text."></canvas>
       <p class="numbers" id="tongue-numbers"></p>
     </section>
 

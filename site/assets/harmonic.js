@@ -264,6 +264,13 @@ function initRoughness() {
   canvas.addEventListener("pointermove", (ev) => { probe = toAlpha(ev); handle.invalidate(); });
   canvas.addEventListener("pointerleave", () => { probe = null; handle.invalidate(); });
   canvas.addEventListener("pointerdown", (ev) => { probe = toAlpha(ev); handle.invalidate(); });
+  canvas.addEventListener("keydown", (ev) => {
+    const dir = { ArrowLeft: -1, ArrowRight: 1 }[ev.key];
+    if (!dir) return;
+    ev.preventDefault();
+    probe = clamp((probe ?? 1.5) + dir * (ev.shiftKey ? 0.1 : 0.01), A0, A1);
+    handle.invalidate();
+  });
 
   const handle = scene(canvas, {
     frame(ctx, { t, dt, w, h, pal, reduced: still }) {
@@ -443,6 +450,14 @@ function initTongues() {
   const toProbe = (ev) => { const r = canvas.getBoundingClientRect(); probe = { omega: clamp01((ev.clientX - r.left) / r.width), K: clamp01(1 - (ev.clientY - r.top) / r.height) }; handle.invalidate(); };
   canvas.addEventListener("pointermove", toProbe);
   canvas.addEventListener("pointerdown", toProbe);
+  canvas.addEventListener("keydown", (ev) => {
+    const step = ev.shiftKey ? 0.1 : 0.01;
+    const move = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] }[ev.key];
+    if (!move) return;
+    ev.preventDefault();
+    probe = { omega: clamp01(probe.omega + move[0]), K: clamp01(probe.K + move[1]) };
+    handle.invalidate();
+  });
   onPalette(() => { done = 0; });
 
   const handle = scene(canvas, {
