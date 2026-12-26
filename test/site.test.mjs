@@ -198,3 +198,33 @@ test("the browser bar follows the resolved theme", () => {
     assert.ok(js.includes('"#070f19"'), `${name} writes the dark ground`);
   }
 });
+
+test("sliders state the printed value, not the raw number", () => {
+  // Every range input except the seek bars has an output a script can
+  // find, by for or by data-range-output. The seek bars carry data-seek
+  // and no output.
+  let labelled = 0;
+  for (const f of htmlFiles) {
+    const html = fs.readFileSync(f, "utf8");
+    for (const m of html.matchAll(/<input[^>]*type="range"[^>]*>/g)) {
+      const tag = m[0];
+      if (tag.includes("data-seek")) continue;
+      const id = tag.match(/\bid="([^"]+)"/)?.[1];
+      const range = tag.match(/\bdata-range="([^"]+)"/)?.[1];
+      const found = (id && new RegExp(`<output[^>]*\\bfor="${id}"`).test(html))
+        || (range && html.includes(`data-range-output="${range}"`));
+      assert.ok(found, `${path.relative(repo, f)}: slider ${id || range} has a findable output`);
+      labelled += 1;
+    }
+  }
+  assert.equal(labelled, 15, "15 labelled sliders carry an output");
+  // loom.js copies the output text into aria-valuetext and keeps copying
+  // it when a page script rewrites the output.
+  const js = fs.readFileSync(path.join(siteDir, "assets", "loom.js"), "utf8");
+  assert.match(js, /output\[for=/, "loom finds outputs by for");
+  assert.match(js, /output\[data-range-output=/, "loom finds explainer outputs");
+  assert.match(js, /setAttribute\("aria-valuetext"/, "loom states the printed value");
+  assert.match(js, /removeAttribute\("aria-valuetext"\)/, "an empty output states nothing extra");
+  assert.match(js, /new MutationObserver\(sync\)/, "later output writes follow");
+  assert.match(js, /\n  initRangeText\(\);/, "the sync runs at boot");
+});
