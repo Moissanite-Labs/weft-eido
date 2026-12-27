@@ -184,7 +184,7 @@ test("the frame loop rests while the effects are off and wakes when they return"
 // Mount with a fake frame queue, motion setting, and panel, so the loop
 // lifecycle runs without a browser. flush(t) runs the pending frame at
 // time t, if any. click(selector) fires the panel button handler.
-function mountWithFakeFrames(options = {}, { storedOff = false } = {}) {
+function mountWithFakeFrames(options = {}, { storedOff = false, search = "" } = {}) {
   let nextId = 1;
   const pending = new Map();
   const reduced = {
@@ -194,9 +194,12 @@ function mountWithFakeFrames(options = {}, { storedOff = false } = {}) {
     removeEventListener: (type, fn) => reduced.listeners.delete(fn),
   };
   const stub = () => {
+    let text = "";
     const el = {
       hidden: false,
-      textContent: "",
+      textWrites: 0,
+      get textContent() { return text; },
+      set textContent(value) { el.textWrites += 1; text = value; },
       innerHTML: "",
       className: "",
       width: 0,
@@ -231,7 +234,7 @@ function mountWithFakeFrames(options = {}, { storedOff = false } = {}) {
   const store = new Map(storedOff ? [["eido-weave-off", "1"]] : []);
   const fakeWindow = {
     matchMedia: () => reduced,
-    location: { search: "" },
+    location: { search },
     scrollX: 0,
     scrollY: 0,
     innerWidth: 1000,
@@ -275,6 +278,7 @@ function mountWithFakeFrames(options = {}, { storedOff = false } = {}) {
     return {
       handle,
       pending,
+      debug: () => panelParts.get(".attn-debug"),
       click(selector) { panelParts.get(selector).handlers.click(); },
       flush(t) {
         const entry = [...pending.entries()][0];
@@ -338,6 +342,28 @@ test("destroy from inside onChange queues nothing after the frame", () => {
     assert.equal(mounted.flush(1016), true);
     assert.equal(mounted.pending.size, 0);
     assert.equal(mounted.flush(1032), false);
+  } finally {
+    mounted.handle.destroy();
+    mounted.restore();
+  }
+});
+
+test("the debug line is written only when its text changes", () => {
+  const mounted = mountWithFakeFrames({ pin: 0.5, params: true }, { search: "?attn" });
+  try {
+    const dbg = mounted.debug();
+    assert.match(dbg.textContent, /restless 0\.50 \(pinned\)/);
+    const writes = dbg.textWrites;
+    assert.equal(mounted.flush(1000), true);
+    assert.equal(mounted.flush(1016), true);
+    assert.equal(mounted.flush(1032), true);
+    assert.equal(dbg.textWrites, writes, "still frames write no debug text");
+    mounted.handle.pin(0.75);
+    assert.equal(mounted.flush(1048), true);
+    assert.equal(dbg.textWrites, writes + 1);
+    assert.match(dbg.textContent, /restless 0\.75 \(pinned\)/);
+    assert.equal(mounted.flush(1064), true);
+    assert.equal(dbg.textWrites, writes + 1);
   } finally {
     mounted.handle.destroy();
     mounted.restore();

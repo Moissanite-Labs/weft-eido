@@ -635,13 +635,13 @@ export function setupReadingWeave(options = {}) {
         if (!want && popKind === "warn") closePop();
       }
       if (debug) {
-        dbg.textContent = [
+        change("debug", [
           `restless ${restless.toFixed(2)}${pinned !== null ? " (pinned)" : ""}`,
           `scroll   ${Math.round(scroll.v)} px/s`,
           `cursor   speed ${cur.speed.toFixed(2)} jolt ${cur.jolt.toFixed(2)}`,
           `words    read ${stats.readWords}, skipped ${stats.skippedWords}`,
           `jumps ${stats.jumps}, flips ${stats.flips}, waves ${waves.length}`,
-        ].join("\n");
+        ].join("\n"), (v) => { dbg.textContent = v; });
       }
     }
     setMin(minimised);
