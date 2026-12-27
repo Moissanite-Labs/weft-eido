@@ -740,8 +740,11 @@ function applyTheme(pref) {
   const bar = document.querySelector('meta[name="theme-color"]');
   if (bar) bar.setAttribute("content", resolved === "light" ? "#faf5eb" : "#070f19");
   for (const btn of document.querySelectorAll("[data-theme-toggle]")) {
-    btn.textContent = pref === "system" ? "auto" : pref;
-    btn.setAttribute("aria-label", `Theme: ${pref}. Activate to change.`);
+    const shown = pref === "system" ? "auto" : pref;
+    btn.textContent = shown;
+    // The name starts with the word the button shows, so voice control
+    // can say that word to activate it (WCAG 2.5.3, Label in Name).
+    btn.setAttribute("aria-label", `${shown} theme. Activate to change.`);
   }
   refreshPalette();
 }

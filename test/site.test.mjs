@@ -261,3 +261,34 @@ test("controls a hand aims at floor at 2.75rem tall", () => {
     assert.ok(!css.includes(`min-block-size: ${small}`), `no ${small} floor returns`);
   }
 });
+
+test("a labelled control answers to the word it shows", () => {
+  // WCAG 2.5.3, Label in Name: where a control shows text and carries an
+  // aria-label, the name contains that text, so voice control can say
+  // the visible words. The theme button showed "auto" while its name
+  // said "Theme: system", and no spoken "auto" could reach it.
+  let labelled = 0;
+  for (const f of htmlFiles) {
+    const html = fs.readFileSync(f, "utf8");
+    for (const m of html.matchAll(/<(button|a)\b([^>]*)>(.*?)<\/\1>/gs)) {
+      const label = m[2].match(/aria-label="([^"]*)"/)?.[1];
+      if (!label) continue;
+      labelled++;
+      const shown = m[3].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+      if (!shown) continue;
+      assert.ok(
+        label.toLowerCase().includes(shown.toLowerCase()),
+        `${path.relative(repo, f)}: name "${label}" contains shown text "${shown}"`,
+      );
+      if (m[2].includes("data-theme-toggle")) {
+        assert.ok(label.toLowerCase().startsWith(shown.toLowerCase()), `${path.relative(repo, f)}: theme name starts with "${shown}"`);
+      }
+    }
+  }
+  assert.equal(labelled, 34, "17 theme buttons and 17 home links carry a label");
+  const js = fs.readFileSync(path.join(siteDir, "assets", "loom.js"), "utf8");
+  assert.match(js, /const shown = pref === "system" \? "auto" : pref;/, "loom names the shown word");
+  assert.match(js, /btn\.textContent = shown;/, "the button shows that word");
+  assert.match(js, /`\$\{shown\} theme\. Activate to change\.`/, "the name starts with that word");
+  assert.ok(!js.includes("Theme: ${pref}"), "the old name does not return");
+});
