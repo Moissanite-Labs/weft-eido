@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   WEAVE, clamp01, smoothstep, countWords, isReadable, dwellNeeded, readReward, skipPenalty,
@@ -163,4 +164,19 @@ test("links drift only at high scores, are capped, and settle when the cursor is
   assert.ok(moving[0] > 14, "pushed away from the cursor on the right");
   const settled = linkOffset({ ...input, still: 2 }, motionLevels(1));
   assert.ok(Math.hypot(...settled) < Math.hypot(...moving) * 0.3);
+});
+
+test("the frame loop rests while the effects are off and wakes when they return", () => {
+  const src = readFileSync(new URL("../src/reading-weave.js", import.meta.url), "utf8");
+  // The loop state is declared before the panel, so setOff can rest or wake it.
+  assert.ok(src.indexOf("let last = 0, raf = 0") < src.indexOf("const setOff"));
+  // Switching off cancels the pending frame; switching on wakes the loop.
+  assert.match(src, /if \(v\) stopLoop\(\); else wakeLoop\(\);/);
+  assert.match(src, /function stopLoop\(\) \{\s+cancelAnimationFrame\(raf\);\s+raf = 0;\s+last = 0;\s+\}/);
+  // Waking refuses while off or destroyed, never double-schedules, and resets
+  // the step clock so time spent off is not credited as reading.
+  assert.match(src, /function wakeLoop\(\) \{\s+if \(dead \|\| off \|\| raf\) return;\s+last = 0;\s+raf = requestAnimationFrame\(frame\);\s+\}/);
+  // A frame that runs while off schedules nothing after it.
+  assert.match(src, /function frame\(t\) \{\s+raf = 0;\s+if \(dead \|\| off\) return;/);
+  assert.match(src, /if \(!dead && !off\) raf = requestAnimationFrame\(frame\);/);
 });
