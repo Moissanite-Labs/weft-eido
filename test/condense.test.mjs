@@ -204,7 +204,7 @@ test("the wandering button rests when it stops trailing, and reduced motion stop
   assert.doesNotMatch(wander, /wrap\.style\.transform = `translate\([^`]*`;\s*raf = requestAnimationFrame\(frame\);/);
   // Pointer move and resize wake the resting loop.
   assert.match(wander, /cx = ev\.clientX; cy = ev\.clientY; moved = performance\.now\(\);\s*kick\(\);/);
-  assert.match(wander, /on\(window, "resize", kick\);/);
+  assert.match(wander, /on\(window, "resize", \(\) => \{ size = null; kick\(\); \}\);/);
   // The transform is written only when the rounded position changes.
   assert.match(wander, /if \(transform !== shown\) \{ shown = transform; wrap\.style\.transform = transform; \}/);
   // Reduced motion turned on mid-wander stops the button.
@@ -218,6 +218,8 @@ test("the wandering button rests when it stops trailing, and reduced motion stop
 // frame at the fake clock; advance(ms) moves that clock.
 function mountCondenseWithFakeFrames({ reduced = false, fine = true } = {}) {
   let clock = 1000, nextId = 1, tickCb = null, transformWrites = 0;
+  let buttonW = 80, buttonH = 40, headerBottomPx = 60;
+  const layoutReads = { width: 0, height: 0, header: 0 };
   const pending = new Map();
   const query = (matches) => ({
     matches,
@@ -246,7 +248,15 @@ function mountCondenseWithFakeFrames({ reduced = false, fine = true } = {}) {
     const classes = new Set();
     const el = {
       id: "", className: "", textContent: "", innerHTML: "", hidden: false,
-      offsetWidth: 80, offsetHeight: 40, dataset: {},
+      get offsetWidth() {
+        if (el.className === "cx-eli5-float") { layoutReads.width += 1; return buttonW; }
+        return 80;
+      },
+      get offsetHeight() {
+        if (el.className === "cx-eli5-float") { layoutReads.height += 1; return buttonH; }
+        return 40;
+      },
+      dataset: {},
       style: new Proxy({}, {
         set(target, key, value) {
           if (key === "transform") transformWrites += 1;
@@ -282,6 +292,11 @@ function mountCondenseWithFakeFrames({ reduced = false, fine = true } = {}) {
   section.querySelector = () => heading;
   const article = stub();
   article.querySelectorAll = () => [section];
+  const header = stub();
+  header.getBoundingClientRect = () => {
+    layoutReads.header += 1;
+    return { left: 0, top: 0, bottom: headerBottomPx, right: 1000, width: 1000, height: headerBottomPx };
+  };
   const fakeDocument = {
     documentElement: stub(),
     body: stub(),
@@ -291,7 +306,7 @@ function mountCondenseWithFakeFrames({ reduced = false, fine = true } = {}) {
       created.push(el);
       return el;
     },
-    querySelector: () => null,
+    querySelector: (sel) => (sel === ".site-header" ? header : null),
   };
   const data = {
     blocks: { [hashText(text)]: ["one two three four five", "one two three", "one two"] },
@@ -334,7 +349,7 @@ function mountCondenseWithFakeFrames({ reduced = false, fine = true } = {}) {
       panel: false,
       storage: false,
       params: new URLSearchParams("condense=4"),
-      header: "",
+      header: ".site-header",
     });
     return {
       handle,
@@ -342,6 +357,8 @@ function mountCondenseWithFakeFrames({ reduced = false, fine = true } = {}) {
       reducedQ,
       wrap: created.find((el) => el.className === "cx-eli5-float"),
       get transformWrites() { return transformWrites; },
+      layoutReads,
+      setLayout(w, h, hb) { buttonW = w; buttonH = h; headerBottomPx = hb; },
       advance(ms) { clock += ms; },
       tick() { tickCb(); },
       dispatch(type, ev = {}) { for (const fn of [...(handlers.get(type) ?? [])]) fn(ev); },
@@ -470,5 +487,48 @@ test("leaving TL;DR stops the wandering button, and a coarse pointer never trail
   } finally {
     coarse.handle.destroy();
     coarse.restore();
+  }
+});
+
+test("the wandering button reads its size and the header once until resize or wake", () => {
+  const m = mountCondenseWithFakeFrames();
+  try {
+    assert.equal(m.flush(), true);
+    m.move(500, 400);
+    m.tick();
+    const start = { ...m.layoutReads };
+    // First trailing frame measures once. Later trailing frames reuse it.
+    assert.equal(m.flush(), true);
+    m.advance(16);
+    assert.equal(m.flush(), true);
+    m.advance(16);
+    assert.equal(m.flush(), true);
+    assert.equal(m.pending.size, 1, "still trailing");
+    assert.deepEqual(m.layoutReads, {
+      width: start.width + 1, height: start.height + 1, header: start.header + 1,
+    });
+    // A resize during trailing refreshes on the next frame, once.
+    m.dispatch("resize");
+    assert.equal(m.flush(), true);
+    assert.deepEqual(m.layoutReads, {
+      width: start.width + 2, height: start.height + 2, header: start.header + 2,
+    });
+    // Resting, then waking, refreshes again and clamps against the new
+    // size and header bottom.
+    m.advance(300);
+    assert.equal(m.flush(), true);
+    assert.equal(m.pending.size, 0, "resting");
+    m.setLayout(900, 40, 700);
+    m.move(500, 400);
+    assert.equal(m.flush(), true);
+    assert.deepEqual(m.layoutReads, {
+      width: start.width + 3, height: start.height + 3, header: start.header + 3,
+    });
+    const [, x, y] = m.wrap.style.transform.match(/translate\(([-\d.]+)px, ([-\d.]+)px\)/);
+    assert.ok(Number(x) <= 92, `x ${x} clamps inside the wider button`);
+    assert.equal(Number(y), 708, "y clamps below the taller header");
+  } finally {
+    m.handle.destroy();
+    m.restore();
   }
 });
