@@ -265,7 +265,8 @@ function mountCondenseWithFakeFrames({ reduced = false, fine = true } = {}) {
       querySelectorAll: () => [],
       closest: () => null,
       getBoundingClientRect: () => ({ left: 0, top: -200, bottom: -100, right: 100, width: 100, height: 100 }),
-      get content() { return { textContent: el.innerHTML.replace(/<[^>]+>/g, "") }; },
+      // The fake data is plain text, so the template text is the string itself.
+      get content() { return { textContent: el.innerHTML }; },
     };
     return el;
   };
