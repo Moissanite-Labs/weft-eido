@@ -65,6 +65,37 @@ test("module imports and fetches in site pages and scripts resolve", () => {
   assert.deepEqual(bad, []);
 });
 
+test("each page preloads the modules behind its entry scripts, no more and no less", () => {
+  // The modulepreload lists are written by hand in each page. Content stays
+  // hidden until the runtime arrives, so a module missing from a list is
+  // fetched late again, and a stale entry costs a wasted request.
+  const rel = (f) => path.relative(repo, f);
+  const resolve = (from, ref) => path.resolve(path.dirname(from), ref);
+  const importRefs = (text) => [
+    ...text.matchAll(/\bfrom\s+"(\.{1,2}\/[^"]+)"/g),
+    ...text.matchAll(/\bimport\s*(?:\(\s*)?"(\.{1,2}\/[^"]+)"/g),
+  ].map((m) => m[1]);
+  for (const f of htmlFiles) {
+    // Code shown on the page (inside <pre>) is an example, not something the page runs.
+    const html = fs.readFileSync(f, "utf8").replace(/<pre[\s\S]*?<\/pre>/g, "");
+    const preload = [...html.matchAll(/<link rel="modulepreload" href="([^"]+)"/g)].map((m) => resolve(f, m[1]));
+    // Scripts named by a src tag are found in the markup and stay out of the
+    // list. Modules an inline script imports are in the list, with everything
+    // behind them.
+    const entries = new Set([...html.matchAll(/<script[^>]+src="([^"]+)"/g)].map((m) => resolve(f, m[1])));
+    const graph = new Set();
+    const stack = [...entries, ...importRefs(html).map((r) => resolve(f, r))];
+    while (stack.length) {
+      const cur = stack.pop();
+      if (graph.has(cur) || !fs.existsSync(cur)) continue;
+      graph.add(cur);
+      if (cur.endsWith(".js")) for (const r of importRefs(fs.readFileSync(cur, "utf8"))) stack.push(resolve(cur, r));
+    }
+    const expected = [...graph].filter((g) => !entries.has(g)).map(rel).sort();
+    assert.deepEqual(preload.map(rel).sort(), expected, `${rel(f)} preload list does not match its import graph`);
+  }
+});
+
 test("every page links the shared theme and loads without a missing asset", () => {
   for (const f of htmlFiles) {
     const html = fs.readFileSync(f, "utf8");
