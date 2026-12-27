@@ -6,6 +6,7 @@ import {
   coreDrift,
   formatMetric,
   makeToyCell,
+  mountResearchExplainer,
   matrixDisplacement,
   rangeProgress,
   seededRandom,
@@ -74,7 +75,7 @@ test("the tick loop keeps one pending frame and follows reduced motion changes",
   assert.match(src, /let frame = 0;/);
   // Starting refuses to schedule twice, and a tick that runs under reduced
   // motion schedules nothing after it.
-  assert.match(src, /if \(frame \|\| reduced\?\.matches \|\| !config\.tick\) return;/);
+  assert.match(src, /if \(disposed \|\| frame \|\| reduced\?\.matches \|\| !config\.tick\) return;/);
   assert.match(src, /if \(!reduced\?\.matches\) frame = window\.requestAnimationFrame\(tick\);/);
   // Stop cancels the one pending frame.
   assert.match(src, /const stop = \(\) => \{\s+if \(frame\) window\.cancelAnimationFrame\(frame\);\s+frame = 0;\s+\};/);
@@ -83,5 +84,119 @@ test("the tick loop keeps one pending frame and follows reduced motion changes",
   assert.match(src, /if \(reduced\?\.matches\) stop\(\);\s+else start\(\);/);
   assert.match(src, /reduced\?\.addEventListener\?\.\("change", onReducedChange\);/);
   assert.match(src, /disposers\.push\(\(\) => reduced\?\.removeEventListener\?\.\("change", onReducedChange\)\);/);
-  assert.match(src, /destroy\(\) \{\s+stop\(\);/);
+  assert.match(src, /destroy\(\) \{\s+if \(disposed\) return;\s+disposed = true;\s+stop\(\);/);
+});
+
+// Mount with a fake frame queue and motion setting, so the loop lifecycle
+// runs without a browser. flush() runs the one pending frame, if any.
+function mountWithFakeFrames(config, { reducedMotion = false } = {}) {
+  let nextId = 1;
+  const pending = new Map();
+  const reduced = {
+    matches: reducedMotion,
+    listeners: new Set(),
+    addEventListener: (type, fn) => reduced.listeners.add(fn),
+    removeEventListener: (type, fn) => reduced.listeners.delete(fn),
+  };
+  const previousWindow = globalThis.window;
+  globalThis.window = {
+    devicePixelRatio: 1,
+    matchMedia: () => reduced,
+    requestAnimationFrame: (cb) => {
+      const id = nextId;
+      nextId += 1;
+      pending.set(id, cb);
+      return id;
+    },
+    cancelAnimationFrame: (id) => pending.delete(id),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  const canvas = {
+    clientWidth: 100,
+    clientHeight: 50,
+    width: 0,
+    height: 0,
+    getContext: () => ({ setTransform: () => {}, clearRect: () => {} }),
+  };
+  const root = {
+    querySelector: (selector) => (selector === "[data-stage]" ? canvas : null),
+    querySelectorAll: () => [],
+  };
+  try {
+    const handle = mountResearchExplainer(root, config);
+    return {
+      handle,
+      pending,
+      setReducedMotion(matches) {
+        reduced.matches = matches;
+        for (const fn of [...reduced.listeners]) fn();
+      },
+      flush() {
+        const entry = [...pending.entries()][0];
+        if (!entry) return false;
+        pending.delete(entry[0]);
+        entry[1]();
+        return true;
+      },
+      restore() {
+        if (previousWindow === undefined) delete globalThis.window;
+        else globalThis.window = previousWindow;
+      },
+    };
+  } catch (error) {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+    throw error;
+  }
+}
+
+test("a tick that destroys its handle queues nothing and renders nothing after", () => {
+  let renders = 0;
+  let mounted;
+  mounted = mountWithFakeFrames({
+    initialState: 0,
+    render: () => { renders += 1; },
+    tick: (state) => {
+      mounted.handle.destroy();
+      return state + 1;
+    },
+  });
+  try {
+    assert.equal(mounted.pending.size, 1);
+    assert.equal(renders, 1);
+    assert.equal(mounted.flush(), true);
+    assert.equal(mounted.pending.size, 0);
+    assert.equal(renders, 1);
+    assert.equal(mounted.flush(), false);
+    assert.equal(renders, 1);
+  } finally {
+    mounted.restore();
+  }
+});
+
+test("destroy cancels the pending frame, and reduced motion stops and restarts it", () => {
+  let ticks = 0;
+  const mounted = mountWithFakeFrames({
+    initialState: 0,
+    render: () => {},
+    tick: (state) => { ticks += 1; return state + 1; },
+  });
+  try {
+    assert.equal(mounted.pending.size, 1);
+    mounted.setReducedMotion(true);
+    assert.equal(mounted.pending.size, 0);
+    assert.equal(mounted.flush(), false);
+    mounted.setReducedMotion(false);
+    assert.equal(mounted.pending.size, 1);
+    assert.equal(mounted.flush(), true);
+    assert.equal(ticks, 1);
+    assert.equal(mounted.pending.size, 1);
+    mounted.handle.destroy();
+    assert.equal(mounted.pending.size, 0);
+    mounted.handle.destroy();
+    assert.equal(mounted.pending.size, 0);
+  } finally {
+    mounted.restore();
+  }
 });
