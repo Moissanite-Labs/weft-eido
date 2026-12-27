@@ -69,7 +69,7 @@ test("every page links the shared theme and loads without a missing asset", () =
   for (const f of htmlFiles) {
     const html = fs.readFileSync(f, "utf8");
     assert.match(html, /<title>[^<]+<\/title>/, `${f} needs a title`);
-    assert.match(html, /<main id="main">/, `${f} needs a main landmark`);
+    assert.match(html, /<main id="main" tabindex="-1">/, `${f} needs a main landmark the skip link can land focus on`);
     assert.match(html, /assets\/site\.css/, `${f} needs the site stylesheet`);
   }
 });
@@ -291,4 +291,24 @@ test("a labelled control answers to the word it shows", () => {
   assert.match(js, /btn\.textContent = shown;/, "the button shows that word");
   assert.match(js, /`\$\{shown\} theme\. Activate to change\.`/, "the name starts with that word");
   assert.ok(!js.includes("Theme: ${pref}"), "the old name does not return");
+});
+
+test("the skip link lands focus on main", () => {
+  // Every page opens with a skip link to #main. A fragment jump scrolls
+  // to a plain <main>, but focus itself needs a focusable target, or
+  // some browser and screen reader pairs leave the reader at the top
+  // and the next Tab walks the nav the link was meant to bypass.
+  // tabindex="-1" takes focus without joining the tab order, and the
+  // container carries no outline of its own: it is a landing place,
+  // not a control, and the next Tab shows where the reader is.
+  let skips = 0;
+  for (const f of htmlFiles) {
+    const html = fs.readFileSync(f, "utf8");
+    assert.match(html, /<a class="skip" href="#main">Skip to content<\/a>/, `${path.relative(repo, f)}: skip link points at main`);
+    assert.match(html, /<main id="main" tabindex="-1">/, `${path.relative(repo, f)}: main takes the focus the skip link sends`);
+    skips++;
+  }
+  assert.equal(skips, 17, "all 17 pages carry the skip link and its target");
+  const css = fs.readFileSync(path.join(siteDir, "assets", "site.css"), "utf8");
+  assert.match(css, /main#main:focus \{ outline: none; \}/, "the landing container draws no outline");
 });
