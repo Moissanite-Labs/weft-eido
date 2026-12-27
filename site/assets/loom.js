@@ -119,8 +119,9 @@ function sizeMedium() {
   S.sx = window.scrollX;
   S.sy = window.scrollY;
   S.mdpr = mediumScale(S.vw, S.vh, S.dpr);
-  medium.width = Math.round(S.vw * S.mdpr);
-  medium.height = Math.round(S.vh * S.mdpr);
+  // Assigning a canvas size resets its bitmap, even to the same value.
+  const w = Math.round(S.vw * S.mdpr), h = Math.round(S.vh * S.mdpr);
+  if (medium.width !== w || medium.height !== h) { medium.width = w; medium.height = h; }
   mediumAt = -Infinity;
 }
 
@@ -142,7 +143,10 @@ export function ripple(x, y, amp = 1, opts = {}) {
 const xSin = []; // cached sin(nπu) per sample column
 let xSamples = [];
 let xd = new Float64Array(0), xy = new Float64Array(0); // this thread's displacement and height per sample
+let columnsVw = NaN; // the viewport width the cached columns were built for
 function cacheColumns() {
+  if (S.vw === columnsVw) return; // the tables depend on width alone
+  columnsVw = S.vw;
   const step = Math.max(9, S.vw / 110);
   xSamples = [];
   for (let x = 0; x <= S.vw + step; x += step) xSamples.push(Math.min(x, S.vw));
@@ -904,7 +908,17 @@ function boot() {
   document.body.prepend(medium);
   sizeMedium();
   cacheColumns();
-  window.addEventListener("resize", () => { sizeMedium(); cacheColumns(); for (const s of scenes) s.dirty = true; kick(); });
+  // A drag or a phone browser chrome change fires a run of resize events.
+  // Coalesce them into one frame, which reads the final size.
+  let resizePending = false;
+  window.addEventListener("resize", () => {
+    if (resizePending) return;
+    resizePending = true;
+    requestAnimationFrame(() => {
+      resizePending = false;
+      sizeMedium(); cacheColumns(); for (const s of scenes) s.dirty = true; kick();
+    });
+  });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { last = 0; kick(); } });
   initTheme();
   initCopy();
