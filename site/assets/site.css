@@ -316,10 +316,17 @@ html.reduced-motion .lyrics li { transition: none; }
 .coda a { color: var(--ink-2); }
 
 /* ---------- Unfolding (loom.js) ----------
-   theme.js holds <main> back until the loom is ready. Each pending block is
-   then masked to the disc of the wavefront that reaches it. */
+   theme.js holds <main> back until the loom is ready. Each pending block then
+   waits unpainted, and is masked to the disc of the wavefront that reaches it.
+   The front's position is not inherited, so moving it restyles one block, not
+   everything inside it. */
+@property --ux { syntax: "*"; inherits: false; }
+@property --uy { syntax: "*"; inherits: false; }
+@property --ur { syntax: "*"; inherits: false; }
+@property --uw { syntax: "*"; inherits: false; }
 html.loom-pending main#main { opacity: 0; }
-html.loom-unfold [data-u] {
+html.loom-unfold [data-u=""] { opacity: 0; }
+html.loom-unfold [data-u="front"] {
   -webkit-mask-image: radial-gradient(circle at var(--ux, 0) var(--uy, 0), #000 calc(var(--ur, 0rem) - var(--uw, 4rem)), transparent var(--ur, 0rem));
   mask-image: radial-gradient(circle at var(--ux, 0) var(--uy, 0), #000 calc(var(--ur, 0rem) - var(--uw, 4rem)), transparent var(--ur, 0rem));
 }

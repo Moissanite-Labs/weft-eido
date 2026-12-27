@@ -406,7 +406,7 @@ export function setupReadingWeave(options = {}) {
   let split = false;
   const words = []; // { el, block, x, y } in content coordinates
   const navs = (motion ? [...rootEl.querySelectorAll(o.drift)] : [])
-    .map((el) => ({ el, x: 0, y: 0, ox: 0, oy: 0, hover: 0, fixed: false }));
+    .map((el) => ({ el, x: 0, y: 0, ox: 0, oy: 0, hover: 0, fixed: false, at: "" }));
   const pinnedToViewport = (el) => {
     for (let n = el; n && n !== doc.body && n !== html; n = n.parentElement) {
       const p = ownerWin.getComputedStyle(n).position;
@@ -466,7 +466,7 @@ export function setupReadingWeave(options = {}) {
     measureTimer = setTimeout(() => {
       // Clear transforms first so measurements are of the resting layout.
       words.forEach((w) => (w.el.style.transform = ""));
-      navs.forEach((n) => (n.el.style.transform = ""));
+      navs.forEach((n) => { n.el.style.transform = ""; n.at = ""; });
       if (split) measure();
     }, 150);
   };
@@ -489,15 +489,16 @@ export function setupReadingWeave(options = {}) {
   const overlay = doc.createElement("canvas");
   overlay.className = "attn-overlay";
   overlay.setAttribute("aria-hidden", "true");
+  overlay.style.display = "none"; // out of the page until there is a wave to show
   if (motion) {
     doc.body.append(overlay);
     if (scroller) overlay.style.position = "fixed";
   }
   const octx = overlay.getContext && overlay.getContext("2d");
-  let ow = 0, oh = 0, odpr = 1, overlayOn = false, tint = "#b8923a", tintAt = 0;
+  let ow = 0, oh = 0, odpr = 1, overlayOn = false, tint = "#b8923a", tintAt = 0, blurShown = "";
   const sizeOverlay = () => {
     const vr = view.rect();
-    odpr = Math.min(ownerWin.devicePixelRatio || 1, 2);
+    odpr = Math.min(ownerWin.devicePixelRatio || 1, 1); // broad, faint rings: a dense display shows no more of them
     const w = view.w(), h = view.h();
     if (scroller) {
       Object.assign(overlay.style, { inset: "auto", left: `${vr.left}px`, top: `${vr.top}px`, width: `${w}px`, height: `${h}px` });
@@ -610,15 +611,19 @@ export function setupReadingWeave(options = {}) {
     listen(ownerWin, "keydown", (ev) => { if (ev.key === "Escape" && popKind) closePop(); });
 
     const status = $(".attn-status"), fill = $(".attn-meter span"), readN = $(".attn-read-n"), skipN = $(".attn-skip-n"), dbg = $(".attn-debug");
-    let lastStatus = "";
+    // This runs every frame. Writing the same text again would still cost a layout, so only changes are written.
+    const shown = {};
+    const change = (key, value, write) => { if (shown[key] !== value) { shown[key] = value; write(value); } };
     function update() {
-      const read = blocks.filter((b) => b.read).length;
-      const s = statusFor(restless, attention.reading, off);
-      if (s !== lastStatus) { status.textContent = s; lastStatus = s; }
-      fill.style.transform = `scaleX(${off ? 0 : restless.toFixed(3)})`;
-      root.style.setProperty("--attn-level", off ? 0 : restless.toFixed(3));
-      readN.textContent = `${read} of ${blocks.length} passages`;
-      skipN.textContent = `${stats.skippedWords} words`;
+      let read = 0;
+      for (const b of blocks) if (b.read) read++;
+      change("status", statusFor(restless, attention.reading, off), (v) => { status.textContent = v; });
+      change("level", off ? "0" : restless.toFixed(3), (v) => {
+        fill.style.transform = `scaleX(${v})`;
+        root.style.setProperty("--attn-level", v);
+      });
+      change("read", read, (v) => { readN.textContent = `${v} of ${blocks.length} passages`; });
+      change("skipped", stats.skippedWords, (v) => { skipN.textContent = `${v} words`; });
       const want = shouldWarn(restless, warnShown, off);
       if (want !== warnShown) {
         warnShown = want;
@@ -720,8 +725,13 @@ export function setupReadingWeave(options = {}) {
   }
 
   function moveWords(lv) {
-    html.style.setProperty("--attn-blur", `${lv.blur.toFixed(2)}px`);
-    html.classList.toggle("attn-blurry", lv.blur > 0.02);
+    // On <html> this restyles the whole page, so it is written only when the blur changes by a visible step.
+    const blur = lv.blur > 0.02 ? lv.blur.toFixed(1) : "0.0";
+    if (blur !== blurShown) {
+      blurShown = blur;
+      html.style.setProperty("--attn-blur", `${blur}px`);
+      html.classList.toggle("attn-blurry", blur !== "0.0");
+    }
     const top = view.sy() - 80, bottom = view.sy() + view.h() + 80;
     const activeMotion = lv.amp > 0.05;
     for (const w of words) {
@@ -731,7 +741,7 @@ export function setupReadingWeave(options = {}) {
         continue;
       }
       const d = wordDisplacement(field(w.x, w.y), lv);
-      w.el.style.transform = `translate3d(0, ${d.dy.toFixed(2)}px, 0) rotate(${d.rot.toFixed(2)}deg)`;
+      w.el.style.transform = `translate(0, ${d.dy.toFixed(2)}px) rotate(${d.rot.toFixed(2)}deg)`;
       w.el.style.opacity = d.opacity.toFixed(3);
       w.moved = true;
     }
@@ -742,7 +752,7 @@ export function setupReadingWeave(options = {}) {
     const k = 1 - Math.exp(-dt / 0.12);
     for (const n of navs) {
       if (n.el === doc.activeElement && n.el.matches(":focus-visible")) {
-        n.el.style.transform = "";
+        if (n.at) { n.at = ""; n.el.style.transform = ""; }
         continue; // keyboard users are never chased
       }
       let tx = 0, ty = 0;
@@ -754,18 +764,27 @@ export function setupReadingWeave(options = {}) {
       }
       n.ox += (tx - n.ox) * k;
       n.oy += (ty - n.oy) * k;
-      n.el.style.transform = Math.abs(n.ox) + Math.abs(n.oy) > 0.05 ? `translate(${n.ox.toFixed(1)}px, ${n.oy.toFixed(1)}px)` : "";
+      const at = Math.abs(n.ox) + Math.abs(n.oy) > 0.05 ? `translate(${n.ox.toFixed(1)}px, ${n.oy.toFixed(1)}px)` : "";
+      if (at !== n.at) { n.at = at; n.el.style.transform = at; }
     }
+  }
+
+  function clearOverlay() {
+    if (!overlayOn) return;
+    overlayOn = false;
+    octx.setTransform(1, 0, 0, 1, 0, 0);
+    octx.clearRect(0, 0, overlay.width, overlay.height);
+    overlay.style.display = "none";
   }
 
   function drawOverlay(lv) {
     if (!octx) return;
     const vis = lv.overlay;
     if (vis <= 0.01) {
-      if (overlayOn) { octx.clearRect(0, 0, overlay.width, overlay.height); overlayOn = false; }
+      clearOverlay();
       return;
     }
-    overlayOn = true;
+    if (!overlayOn) { overlayOn = true; overlay.style.display = ""; }
     if (scroller) sizeOverlay();
     const nowMs = performance.now();
     if (nowMs - tintAt > 500) {
@@ -797,10 +816,10 @@ export function setupReadingWeave(options = {}) {
   // Put everything back at rest: used when the effects are switched off, and under reduced motion.
   function still() {
     words.forEach((w) => { w.el.style.transform = ""; w.el.style.opacity = ""; w.moved = false; });
-    navs.forEach((n) => { n.el.style.transform = ""; n.ox = n.oy = 0; });
-    if (octx) octx.clearRect(0, 0, overlay.width, overlay.height);
-    overlayOn = false;
+    navs.forEach((n) => { n.el.style.transform = n.at = ""; n.ox = n.oy = 0; });
+    clearOverlay();
     html.classList.remove("attn-blurry");
+    blurShown = "";
   }
   // Keep the woven threads, but skip all motion under reduced motion.
   const onReduced = () => { if (reducedMotion.matches) still(); };

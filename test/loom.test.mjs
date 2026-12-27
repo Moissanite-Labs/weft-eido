@@ -2,7 +2,7 @@
 // decides when a wavefront has revealed a block.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { LOOM, partialAmps, restAmp, threadDisplacement, rippleAt, rectReach, unfoldProgress, frontOrigin, frontSpeed, palette, voiceHue, threadGap, oklchToRgb, TIDE_HUE, VOICE_OFFSETS } from "../site/assets/loom-core.js";
+import { LOOM, PACE, bandSpan, mediumScale, partialAmps, restAmp, threadDisplacement, rippleAt, rectReach, unfoldProgress, frontOrigin, frontSpeed, palette, voiceHue, threadGap, oklchToRgb, TIDE_HUE, VOICE_OFFSETS } from "../site/assets/loom-core.js";
 
 test("threads are pinned at both selvedges", () => {
   const amps = partialAmps(12.3, 0.4);
@@ -91,4 +91,40 @@ test("the tide palette turns with one hue and keeps text readable in both themes
   assert.equal(palette(400, false).hue, 40);
   assert.equal(voiceHue(196, 1), (196 + VOICE_OFFSETS[1]) % 360);
   assert.ok(threadGap(200) >= 14);
+});
+
+test("bandSpan covers everything a ripple can move, and no thread beyond it", () => {
+  const speed = 900, width = 50;
+  for (const age of [0.05, 0.4, 1.3]) for (const dy of [0, 80, -400, 1300]) {
+    const span = bandSpan(dy, speed * age - width * 3, speed * age + width * 3);
+    for (let x = -1600; x <= 1600; x += 7) {
+      const inside = span && Math.abs(x) >= span.from && Math.abs(x) <= span.to;
+      if (!inside) assert.equal(Math.abs(rippleAt(Math.hypot(x, dy), age, speed, 1, width)) < 1e-9 || Math.abs(Math.hypot(x, dy) - speed * age) > width * 2.99, true);
+    }
+  }
+  assert.equal(bandSpan(500, 100, 300), null);
+});
+
+test("the medium's backing store is bounded, and never coarser than the page", () => {
+  assert.equal(mediumScale(1280, 800, 1), 1);
+  assert.equal(mediumScale(1280, 800, 2), PACE.MEDIUM_SCALE);
+  assert.equal(mediumScale(3840, 2160, 2), 1);
+  const s = mediumScale(2560, 1440, 2);
+  assert.ok(s >= 1 && 2560 * 1440 * s * s <= PACE.MEDIUM_PIXELS * 1.001);
+});
+
+test("the frame cap keeps ordinary displays at full rate and halves fast ones", () => {
+  const drawnPerSecond = (hz) => hz / Math.ceil(PACE.FRAME_MS / (1000 / hz));
+  for (const hz of [60, 75, 90, 100]) assert.equal(drawnPerSecond(hz), hz);
+  assert.equal(drawnPerSecond(120), 60);
+  assert.equal(drawnPerSecond(144), 72);
+  assert.ok(drawnPerSecond(240) <= 90);
+});
+
+test("a palette's cached shades are the colours asked for", () => {
+  const p = palette(TIDE_HUE, false), [r, g, b] = p.voiceRgb(0);
+  assert.equal(p.crest(1), `rgb(${r} ${g} ${b})`);
+  for (const a of [0, 0.3, 0.1234, 0.3]) assert.equal(p.crest(a), `rgb(${r} ${g} ${b} / ${a.toFixed(3)})`);
+  assert.equal(p.voice(-7, 0.5), p.voice(0, 0.5), "voices wrap");
+  assert.equal(p.phase(-1, 0.5), p.trough(0.5));
 });

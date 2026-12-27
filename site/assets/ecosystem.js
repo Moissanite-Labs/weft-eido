@@ -24,7 +24,7 @@ import { mountSimplexPad } from "../../src/simplex-pad.js";
 import { setupReadingWeave } from "../../src/reading-weave.js";
 import { scene, setHue, somatic, mediumState, onFrame, ripple, reduced } from "./loom.js";
 import { nearestRatio, intervalName, cents, TAU } from "./harmonic-math.js";
-import { settle, sources, prepareGrid, sampleGrid, isolines, nearestSource, beatPeriod, FAMILIES, FIELD } from "./field-math.js";
+import { settle, sources, prepareGrid, sampleGrid, contours, nearestSource, beatPeriod, FAMILIES, FIELD } from "./field-math.js";
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -71,39 +71,55 @@ function mixed() {
 }
 const tension = () => clamp01(BOUNDS.TENSION_REST * S.rest + BOUNDS.TENSION_JERK * S.jerk);
 
+const written = {};
+/** A variable on the root restyles the whole document, so write it only when it changed, at the precision printed below. */
+function setVar(name, value) {
+  const text = value.toFixed(2);
+  if (written[name] === text) return;
+  written[name] = text;
+  document.documentElement.style.setProperty(name, text);
+}
 function applyVars() {
   const v = mixed();
-  const root = document.documentElement.style;
   setHue(v.hue * 360);
-  root.setProperty("--rounding", v.rounding.toFixed(4));
-  root.setProperty("--density", v.density.toFixed(4));
-  root.setProperty("--contrast", v.contrast.toFixed(4));
-  root.setProperty("--rest", S.rest.toFixed(4));
-  root.setProperty("--tension", tension().toFixed(4));
+  setVar("--rounding", v.rounding);
+  setVar("--density", v.density);
+  setVar("--contrast", v.contrast);
+  setVar("--rest", S.rest);
+  setVar("--tension", tension());
   return v;
 }
 
+/* Numbers that change all the time are written only while they are on screen. */
+const offScreen = new WeakSet();
+const textIO = typeof IntersectionObserver === "function"
+  ? new IntersectionObserver((entries) => { for (const e of entries) if (e.isIntersecting) offScreen.delete(e.target); else offScreen.add(e.target); }, { rootMargin: "25% 0px" })
+  : null;
+function paintText(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
+
 function paintState() {
-  const v = mixed();
   const el = $("#eco-state");
-  if (!el) return;
-  el.textContent =
+  if (!el || offScreen.has(el)) return;
+  const v = mixed();
+  paintText(el,
     `w [${S.w.map((x) => x.toFixed(2)).join(", ")}]  Σ ${S.w.reduce((a, b) => a + b, 0).toFixed(2)}\n` +
     `hue ${(v.hue * 360).toFixed(0)}°  rounding ${v.rounding.toFixed(2)}  density ${v.density.toFixed(2)}  contrast ${v.contrast.toFixed(2)}\n` +
     `rest ${S.rest.toFixed(2)}  scroll ${S.scroll.toFixed(2)}  jerk ${S.jerk.toFixed(2)}  tension ${tension().toFixed(2)}  flow ${flowOn ? "on" : "off"}\n` +
-    `every entry in [0, 1]`;
+    `every entry in [0, 1]`);
 }
 
 /* ---------- 1. The medium, written out ---------- */
 
 function paintMedium() {
   const el = $("#medium-eq");
-  if (!el) return;
+  if (!el || offScreen.has(el)) return;
   const m = mediumState();
-  el.textContent =
+  paintText(el,
     `y(x, t) = Σ aₙ · sin(nπx / W) · cos(2π·n·f₁·t + n·φᵢ)     n = 1 … ${m.amps.length}\n` +
     `f₁ = ${m.f1.toFixed(3)} Hz   t = ${m.t.toFixed(1)} s   ${m.threads} threads\n` +
-    `a = ${m.amps.map((a) => a.toFixed(2)).join("  ")}`;
+    `a = ${m.amps.map((a) => a.toFixed(2)).join("  ")}`);
 }
 
 /* ---------- 2. Superposition ---------- */
@@ -167,12 +183,18 @@ function initSuperposition() {
       // The figure.
       ctx.lineWidth = 1.4;
       ctx.lineCap = "round";
-      const N = Math.floor(steps * grow);
-      for (let k = 1; k < N; k += 1) {
-        const s0 = T - span * (1 - (k - 1) / steps), s1 = T - span * (1 - k / steps);
-        ctx.strokeStyle = pal.voice(0, 0.08 + 0.85 * (k / steps) ** 1.6);
-        ctx.beginPath(); ctx.moveTo(X(s0), Y(s0)); ctx.lineTo(X(s1), Y(s1)); ctx.stroke();
+      // It fades with age in short runs of one shade: a step between runs is under 3% alpha.
+      const N = Math.floor(steps * grow), RUN = 15;
+      const at = (k) => T - span * (1 - k / steps);
+      ctx.lineCap = "butt";
+      for (let k0 = 0; k0 < N - 1; k0 += RUN) {
+        const k1 = Math.min(N - 1, k0 + RUN);
+        ctx.strokeStyle = pal.voice(0, 0.08 + 0.85 * ((k0 + k1) / 2 / steps) ** 1.6);
+        ctx.beginPath(); ctx.moveTo(X(at(k0)), Y(at(k0)));
+        for (let k = k0 + 1; k <= k1; k += 1) ctx.lineTo(X(at(k)), Y(at(k)));
+        ctx.stroke();
       }
+      ctx.lineCap = "round";
       const hx = X(T), hy = Y(T);
       // The two voices: x falls away below the figure, y runs out to its left.
       const lenDown = h - (fy + S0 + gap), lenLeft = fx - gap;
@@ -213,7 +235,7 @@ function initSuperposition() {
 
 /* ---------- 3. The map: sources and their interference ---------- */
 
-const MAP = { w: 0, h: 0, pos: null, r: null, frames: null, src: null, grid: null, buf: null, img: null, off: null, born: 0 };
+const MAP = { w: 0, h: 0, pos: null, r: null, frames: null, frame: -1, src: null, grid: null, buf: null, img: null, off: null, born: 0 };
 let hoverPlace = null;
 let waveTime = 0;
 
@@ -230,14 +252,13 @@ function layoutMap(w, h, density) {
   const prev = MAP.w && MAP.pos ? MAP.pos.map((p) => ({ x: (p.x / MAP.w) * w, y: (p.y / MAP.h) * h })) : null;
   const run = settle(PLACES, { width: w, height: h, record: prev ? 0 : 8, from: prev });
   MAP.w = w; MAP.h = h; MAP.pos = run.pos; MAP.r = run.r; MAP.frames = prev ? null : run.frames;
-  MAP.density = density;
+  MAP.density = density; MAP.frame = -1;
   MAP.src = sources(PLACES, MAP.pos, { width: w, height: h, density });
   MAP.cell = Math.max(5, Math.min(w, h) / 92);
   MAP.cols = Math.ceil(w / MAP.cell) + 1; MAP.rows = Math.ceil(h / MAP.cell) + 1;
   MAP.d0 = Math.min(w, h) * 0.07;
   MAP.grid = prepareGrid(MAP.src, MAP.cols, MAP.rows, MAP.cell, { d0: MAP.d0 });
   MAP.buf = new Float32Array(MAP.cols * MAP.rows);
-  MAP.cache = null;
   // Edge window: the field thins to nothing at the canvas edge, so it has no rim.
   MAP.win = new Float32Array(MAP.cols * MAP.rows);
   const ex = MAP.cols * 0.14, ey = MAP.rows * 0.16;
@@ -263,10 +284,26 @@ function paintField() {
     `fringes between modules and research drift once every ${beatPeriod("modules", "research").toFixed(1)} s; within a family they stand still`;
 }
 
+/** tanh(1.4·x), read from a table: the field is soft-clipped at every point, every frame. */
+const CLIP_MAX = 4, CLIP_STEPS = 2048;
+const CLIP = Float32Array.from({ length: CLIP_STEPS + 2 }, (_, i) => Math.tanh((1.4 * CLIP_MAX * i) / CLIP_STEPS));
+function softClip(x) {
+  const u = Math.min(CLIP_MAX, Math.abs(x)) * (CLIP_STEPS / CLIP_MAX), i = u | 0;
+  const y = CLIP[i] + (CLIP[i + 1] - CLIP[i]) * (u - i);
+  return x < 0 ? -y : y;
+}
+
 function initField() {
   const canvas = $("#eco-field");
   if (!canvas) return;
+  const order = PLACES.map((p, i) => i).sort((a, b) => PLACES[b].weight - PLACES[a].weight);
+  const rank = PLACES.map((_, i) => order.indexOf(i));
+  // Wash opacity by field strength, 0 … 1 in 1024 steps, rebuilt when the contrast changes.
+  const washAlpha = new Uint8Array(1025);
+  let washFor = -1;
   scene(canvas, {
+    // The field changes slowly (a third of a hertz), so the map draws at half rate.
+    calm: true,
     frame(ctx, { t, dt, w, h, pal, reduced: still }) {
       const v = mixed();
       if (!MAP.src || MAP.w !== Math.round(w) || MAP.h !== Math.round(h) || Math.abs((MAP.density ?? 0) - v.density) > 0.02) {
@@ -279,56 +316,51 @@ function initField() {
       // The sources settle into place as the map arrives, then each begins to sound.
       if (MAP.frames && !still) {
         const k = Math.min(MAP.frames.length - 1, Math.floor(age * 60 / 1.6 * (MAP.frames.length / 66)));
-        const pos = MAP.frames[k];
-        MAP.cache = null;
+        if (k !== MAP.frame) {
+          const pos = MAP.frames[k];
+          MAP.frame = k;
+          MAP.src.forEach((s, i) => { s.x = pos[i].x; s.y = pos[i].y; });
+          MAP.grid = prepareGrid(MAP.src, MAP.cols, MAP.rows, MAP.cell, { d0: MAP.d0, reuse: MAP.grid });
+        }
         if (k >= MAP.frames.length - 1) MAP.frames = null;
-        else { MAP.src.forEach((s, i) => { s.x = pos[i].x; s.y = pos[i].y; }); MAP.grid = prepareGrid(MAP.src, MAP.cols, MAP.rows, MAP.cell, { d0: MAP.d0 }); }
       }
-      const order = PLACES.map((p, i) => i).sort((a, b) => PLACES[b].weight - PLACES[a].weight);
       const speed = Math.hypot(w, h) / FIELD.ARRIVE;
-      const arrive = (s) => (still ? Infinity : (age - 0.5 - order.indexOf(s) * 0.16) * speed);
+      const arrive = (s) => (still ? Infinity : (age - 0.5 - rank[s] * 0.16) * speed);
       const boost = hoverPlace ? PLACES.findIndex((p) => p.id === hoverPlace) : -1;
       const tens = tension();
-      // The field changes slowly (a third of a hertz), so it is sampled and
-      // contoured at most thirty times a second and the result is redrawn
-      // from cache in between.
-      const now = performance.now();
-      if (still || !MAP.cache || now - MAP.cache.at > 33 || MAP.cache.boost !== boost || MAP.cache.pal !== pal) {
-        const rest = S.rest;
-        const jitter = rest > 0.02 ? (s) => rest * 1.4 * Math.sin(waveTime * 2.7 + s * 1.9) : null;
-        sampleGrid(MAP.grid, MAP.src, waveTime, MAP.buf, { boost, jitter, arrive: age < 6 ? arrive : null });
-        // Soft-clip the field so crowded crests do not saturate, and thin it to nothing at the rim.
-        const B = MAP.buf, W = MAP.win;
-        for (let q = 0; q < B.length; q += 1) B[q] = Math.tanh(B[q] * 1.4) * W[q];
-        // The wash: crest colour above zero, trough below.
-        const cr = pal.voiceRgb(0), tr = pal.voiceRgb(1), D = MAP.img.data;
-        const wash = 0.13 + v.contrast * 0.9;
-        for (let q = 0; q < B.length; q += 1) {
-          const x = B[q], c = x >= 0 ? cr : tr, k = q * 4;
-          D[k] = c[0]; D[k + 1] = c[1]; D[k + 2] = c[2];
-          D[k + 3] = Math.round(255 * wash * Math.pow(Math.abs(x), 1.15));
-        }
-        MAP.off.getContext("2d").putImageData(MAP.img, 0, 0);
-        const path = (seg) => {
-          const P = new Path2D(), c = MAP.cell;
-          for (let q = 0; q < seg.length; q += 4) { P.moveTo(seg[q] * c, seg[q + 1] * c); P.lineTo(seg[q + 2] * c, seg[q + 3] * c); }
-          return P;
-        };
-        // Nodes are drawn only where the field is alive, so quiet water stays empty.
-        MAP.cache = {
-          at: now, boost, pal,
-          nodes: path(isolines(B, MAP.cols, MAP.rows, 0, 0.06)),
-          low: path(isolines(B, MAP.cols, MAP.rows, 0.3)),
-          high: path(isolines(B, MAP.cols, MAP.rows, 0.55)),
-        };
+      const rest = S.rest;
+      const jitter = rest > 0.02 ? (s) => rest * 1.4 * Math.sin(waveTime * 2.7 + s * 1.9) : null;
+      sampleGrid(MAP.grid, MAP.src, waveTime, MAP.buf, { boost, jitter, arrive: age < 6 ? arrive : null });
+      // Soft-clip the field so crowded crests do not saturate, and thin it to nothing at the rim.
+      // The wash takes the crest colour above zero, the trough below.
+      const B = MAP.buf, W = MAP.win, D = MAP.img.data;
+      const cr = pal.voiceRgb(0), tr = pal.voiceRgb(1);
+      const wash = 0.13 + v.contrast * 0.9;
+      if (wash !== washFor) { washFor = wash; for (let q = 0; q <= 1024; q += 1) washAlpha[q] = Math.round(255 * wash * Math.pow(q / 1024, 1.15)); }
+      for (let q = 0, k = 0; q < B.length; q += 1, k += 4) {
+        const x = softClip(B[q]) * W[q], c = x >= 0 ? cr : tr;
+        B[q] = x;
+        D[k] = c[0]; D[k + 1] = c[1]; D[k + 2] = c[2];
+        D[k + 3] = washAlpha[(Math.abs(x) * 1024 + 0.5) | 0];
       }
+      MAP.off.getContext("2d").putImageData(MAP.img, 0, 0);
+      const trace = (level, alive) => {
+        const c = MAP.cell;
+        ctx.beginPath();
+        for (const line of contours(B, MAP.cols, MAP.rows, level, alive)) {
+          ctx.moveTo(line[0] * c, line[1] * c);
+          for (let q = 2; q < line.length; q += 2) ctx.lineTo(line[q] * c, line[q + 1] * c);
+        }
+        ctx.stroke();
+      };
       ctx.clearRect(0, 0, w, h);
       ctx.imageSmoothingEnabled = true;
       ctx.drawImage(MAP.off, 0, 0, MAP.cols * MAP.cell, MAP.rows * MAP.cell);
-      ctx.lineCap = "round";
-      ctx.lineWidth = 0.6 + tens * 2.2; ctx.strokeStyle = pal.faint; ctx.stroke(MAP.cache.nodes);
-      ctx.lineWidth = 0.7 + tens * 1.2; ctx.strokeStyle = pal.crest(0.3); ctx.stroke(MAP.cache.low);
-      ctx.lineWidth = 0.9 + tens * 1.6; ctx.strokeStyle = pal.crest(0.65); ctx.stroke(MAP.cache.high);
+      ctx.lineCap = "round"; ctx.lineJoin = "round";
+      // Nodes are drawn only where the field is alive, so quiet water stays empty.
+      ctx.lineWidth = 0.6 + tens * 2.2; ctx.strokeStyle = pal.faint; trace(0, 0.06);
+      ctx.lineWidth = 0.7 + tens * 1.2; ctx.strokeStyle = pal.crest(0.3); trace(0.3, 0);
+      ctx.lineWidth = 0.9 + tens * 1.6; ctx.strokeStyle = pal.crest(0.65); trace(0.55, 0);
       // The sources, with a ring on each outgoing crest near them, and their names.
       MAP.src.forEach((s, i) => {
         const place = PLACES[i];
@@ -445,6 +477,7 @@ function boot() {
   applyVars();
   paintState();
   paintMedium();
+  for (const el of [$("#eco-state"), $("#medium-eq")]) if (el) textIO?.observe(el);
   let lastPaint = 0;
   onFrame((now) => {
     const s = somatic();
