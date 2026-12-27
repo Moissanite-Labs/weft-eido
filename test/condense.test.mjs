@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  THRESHOLDS, hashText, keepers, meterFill, nextLevel, normalizeText, shouldWander, skeleton, validateCondensed, wordKey,
+  THRESHOLDS, hashText, keepers, meterFill, nextLevel, normalizeText, setupCondense, shouldWander, skeleton, validateCondensed, wordKey,
 } from "../src/condense.js";
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
@@ -209,4 +209,265 @@ test("the wandering button rests when it stops trailing, and reduced motion stop
   assert.match(wander, /if \(transform !== shown\) \{ shown = transform; wrap\.style\.transform = transform; \}/);
   // Reduced motion turned on mid-wander stops the button.
   assert.match(src, /on\(reducedMotion, "change", \(\) => \{ if \(reducedMotion\.matches\) wander\.stop\(\); \}\);/);
+});
+
+// Mount condense headless with a fake frame queue, motion and pointer
+// settings, and a fake interval, so the wandering button lifecycle runs
+// without a browser. The page opens at TL;DR with restlessness past
+// WANDER_AT, so one tick starts the button. flush() runs the pending
+// frame at the fake clock; advance(ms) moves that clock.
+function mountCondenseWithFakeFrames({ reduced = false, fine = true } = {}) {
+  let clock = 1000, nextId = 1, tickCb = null, transformWrites = 0;
+  const pending = new Map();
+  const query = (matches) => ({
+    matches,
+    listeners: new Set(),
+    addEventListener(type, fn, opts) {
+      this.listeners.add(fn);
+      opts?.signal?.addEventListener("abort", () => this.listeners.delete(fn));
+    },
+    removeEventListener(type, fn) { this.listeners.delete(fn); },
+    fire() { for (const fn of [...this.listeners]) fn(); },
+  });
+  const reducedQ = query(reduced), fineQ = query(fine);
+  const handlers = new Map();
+  const fakeWindow = {
+    matchMedia: (q) => (q.includes("pointer") ? fineQ : reducedQ),
+    addEventListener(type, fn, opts) {
+      if (!handlers.has(type)) handlers.set(type, new Set());
+      handlers.get(type).add(fn);
+      opts?.signal?.addEventListener("abort", () => handlers.get(type).delete(fn));
+    },
+    removeEventListener(type, fn) { handlers.get(type)?.delete(fn); },
+    scrollBy() {},
+  };
+  const created = [];
+  const stub = () => {
+    const classes = new Set();
+    const el = {
+      id: "", className: "", textContent: "", innerHTML: "", hidden: false,
+      offsetWidth: 80, offsetHeight: 40, dataset: {},
+      style: new Proxy({}, {
+        set(target, key, value) {
+          if (key === "transform") transformWrites += 1;
+          target[key] = value;
+          return true;
+        },
+      }),
+      classList: {
+        add: (c) => classes.add(c),
+        remove: (c) => classes.delete(c),
+        toggle: (c, force) => (force ? classes.add(c) : classes.delete(c)),
+        contains: (c) => classes.has(c),
+      },
+      append() {}, after() {}, remove() {}, setAttribute() {}, focus() {},
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      closest: () => null,
+      getBoundingClientRect: () => ({ left: 0, top: -200, bottom: -100, right: 100, width: 100, height: 100 }),
+      get content() { return { textContent: el.innerHTML.replace(/<[^>]+>/g, "") }; },
+    };
+    return el;
+  };
+  const text = "one two three four five six";
+  const passage = stub();
+  passage.textContent = text;
+  passage.innerHTML = text;
+  const heading = stub();
+  heading.textContent = "Intro";
+  heading.innerHTML = "Intro";
+  const section = stub();
+  section.id = "intro";
+  section.querySelector = () => heading;
+  const article = stub();
+  article.querySelectorAll = () => [section];
+  const fakeDocument = {
+    documentElement: stub(),
+    body: stub(),
+    createElement(tag) {
+      const el = stub();
+      el.tagName = tag.toUpperCase();
+      created.push(el);
+      return el;
+    },
+    querySelector: () => null,
+  };
+  const data = {
+    blocks: { [hashText(text)]: ["one two three four five", "one two three", "one two"] },
+    headings: { intro: ["Intro", "Intro", "Intro", "Intro", "Intro"] },
+    tldr: { intro: "Short version." },
+    eli5: { intro: "Simple version." },
+  };
+  const reading = { blocks: [passage], restless: 0.5, calm() {}, recount() {} };
+  const saved = {};
+  const globals = {
+    document: fakeDocument,
+    window: fakeWindow,
+    location: { pathname: "/paper", search: "" },
+    innerWidth: 1000,
+    innerHeight: 800,
+    performance: { now: () => clock },
+    requestAnimationFrame: (cb) => {
+      const id = nextId;
+      nextId += 1;
+      pending.set(id, cb);
+      return id;
+    },
+    cancelAnimationFrame: (id) => pending.delete(id),
+    setInterval: (cb) => { tickCb = cb; return 1; },
+    clearInterval: () => {},
+  };
+  for (const [name, value] of Object.entries(globals)) {
+    saved[name] = globalThis[name];
+    globalThis[name] = value;
+  }
+  const restore = () => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete globalThis[name];
+      else globalThis[name] = value;
+    }
+  };
+  try {
+    const handle = setupCondense(data, reading, {
+      root: { querySelectorAll: (sel) => (sel === "article.paper" ? [article] : []) },
+      panel: false,
+      storage: false,
+      params: new URLSearchParams("condense=4"),
+      header: "",
+    });
+    return {
+      handle,
+      pending,
+      reducedQ,
+      wrap: created.find((el) => el.className === "cx-eli5-float"),
+      get transformWrites() { return transformWrites; },
+      advance(ms) { clock += ms; },
+      tick() { tickCb(); },
+      dispatch(type, ev = {}) { for (const fn of [...(handlers.get(type) ?? [])]) fn(ev); },
+      move(x, y, pointerType = "mouse") { this.dispatch("pointermove", { clientX: x, clientY: y, pointerType }); },
+      flush() {
+        const entry = [...pending.entries()][0];
+        if (!entry) return false;
+        pending.delete(entry[0]);
+        entry[1](clock);
+        return true;
+      },
+      restore,
+    };
+  } catch (error) {
+    restore();
+    throw error;
+  }
+}
+
+test("the wandering button trails, rests, wakes, and stops with no frame left pending", () => {
+  const m = mountCondenseWithFakeFrames();
+  try {
+    assert.equal(m.handle.level, 4);
+    assert.equal(m.pending.size, 1, "the render anchor frame");
+    assert.equal(m.flush(), true);
+    assert.equal(m.pending.size, 0);
+    // A pointer move before the button starts queues nothing.
+    m.move(500, 400);
+    assert.equal(m.pending.size, 0);
+    // One tick at TL;DR past WANDER_AT starts it near the cursor.
+    m.tick();
+    assert.equal(m.wrap.hidden, false);
+    assert.equal(m.pending.size, 1);
+    assert.equal(m.flush(), true);
+    assert.equal(m.pending.size, 1, "trailing the moving cursor");
+    m.advance(16);
+    assert.equal(m.flush(), true);
+    assert.equal(m.pending.size, 1);
+    // The cursor stops: the next frame rests and writes no transform.
+    m.advance(300);
+    const writes = m.transformWrites;
+    assert.equal(m.flush(), true);
+    assert.equal(m.pending.size, 0);
+    assert.equal(m.transformWrites, writes);
+    // Resize wakes the resting loop for one frame, then it rests again.
+    m.dispatch("resize");
+    assert.equal(m.pending.size, 1);
+    assert.equal(m.flush(), true);
+    assert.equal(m.pending.size, 0);
+    assert.equal(m.transformWrites, writes);
+    // A far pointer move wakes it and it trails again.
+    m.move(200, 200);
+    assert.equal(m.pending.size, 1);
+    assert.equal(m.flush(), true);
+    assert.equal(m.pending.size, 1);
+    // The cursor comes to the button: it rests so it can be clicked.
+    const [, x, y] = m.wrap.style.transform.match(/translate\(([-\d.]+)px, ([-\d.]+)px\)/);
+    m.move(Number(x) + 40, Number(y) + 20);
+    assert.equal(m.pending.size, 1, "no second frame queued");
+    assert.equal(m.flush(), true);
+    assert.equal(m.pending.size, 0);
+    // A touch move does not wake it.
+    m.move(200, 200, "touch");
+    assert.equal(m.pending.size, 0);
+    // Trail again, then reduced motion stops it with nothing pending.
+    m.move(200, 200);
+    assert.equal(m.flush(), true);
+    assert.equal(m.pending.size, 1);
+    m.reducedQ.matches = true;
+    m.reducedQ.fire();
+    assert.equal(m.wrap.hidden, true);
+    assert.equal(m.pending.size, 0);
+    // While reduced motion holds, a tick does not start it again.
+    m.tick();
+    assert.equal(m.wrap.hidden, true);
+    assert.equal(m.pending.size, 0);
+    // Reduced motion off: the next tick starts it again.
+    m.reducedQ.matches = false;
+    m.reducedQ.fire();
+    m.tick();
+    assert.equal(m.wrap.hidden, false);
+    assert.equal(m.pending.size, 1);
+    // Destroy cancels the pending frame, and later moves queue nothing.
+    m.handle.destroy();
+    assert.equal(m.pending.size, 0);
+    m.move(200, 200);
+    assert.equal(m.pending.size, 0);
+    m.handle.destroy();
+    assert.equal(m.pending.size, 0);
+  } finally {
+    m.handle.destroy();
+    m.restore();
+  }
+});
+
+test("leaving TL;DR stops the wandering button, and a coarse pointer never trails", () => {
+  const m = mountCondenseWithFakeFrames();
+  try {
+    assert.equal(m.flush(), true);
+    m.move(500, 400);
+    m.tick();
+    assert.equal(m.flush(), true);
+    assert.equal(m.pending.size, 1, "trailing");
+    m.handle.setLevel(0);
+    assert.equal(m.handle.level, 0);
+    assert.equal(m.wrap.hidden, true);
+    assert.equal(m.pending.size, 1, "only the render anchor frame remains");
+    m.handle.destroy();
+    assert.equal(m.pending.size, 0);
+  } finally {
+    m.handle.destroy();
+    m.restore();
+  }
+  const coarse = mountCondenseWithFakeFrames({ fine: false });
+  try {
+    assert.equal(coarse.flush(), true);
+    coarse.move(500, 400);
+    coarse.tick();
+    assert.equal(coarse.wrap.hidden, false);
+    assert.equal(coarse.flush(), true);
+    assert.equal(coarse.pending.size, 0, "no fine pointer, no trailing");
+    coarse.move(200, 200);
+    assert.equal(coarse.pending.size, 1, "the move wakes one frame");
+    assert.equal(coarse.flush(), true);
+    assert.equal(coarse.pending.size, 0);
+  } finally {
+    coarse.handle.destroy();
+    coarse.restore();
+  }
 });

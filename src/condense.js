@@ -694,6 +694,8 @@ export function setupCondense(data, reading, options = {}) {
       },
       stop() {
         running = false;
+        cancelAnimationFrame(raf);
+        raf = 0;
         wrap.hidden = true;
         html.classList.remove("cx-wandering");
       },
