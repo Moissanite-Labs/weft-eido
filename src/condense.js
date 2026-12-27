@@ -644,21 +644,27 @@ export function setupCondense(data, reading, options = {}) {
     wrap.hidden = true;
     document.body.append(wrap);
     const fine = window.matchMedia("(pointer: fine)");
-    let running = false, x = 0, y = 0, cx = -1, cy = -1, moved = 0, raf = 0, last = 0;
+    let running = false, x = 0, y = 0, cx = -1, cy = -1, moved = 0, raf = 0, last = 0, shown = "";
+    // The loop rests when the button rests. Pointer move and resize wake it.
+    const kick = () => { if (running && !raf) raf = requestAnimationFrame(frame); };
     on(window, "pointermove", (ev) => {
       if (ev.pointerType !== "mouse") return;
       cx = ev.clientX; cy = ev.clientY; moved = performance.now();
+      kick();
     }, { passive: true });
+    on(window, "resize", kick);
     function frame(t) {
       raf = 0;
       if (!running) return;
       const dt = last ? Math.min(0.05, (t - last) / 1000) : 0.016;
       last = t;
       const w = wrap.offsetWidth, h = wrap.offsetHeight;
+      let trailing = false;
       if (fine.matches && cx >= 0) {
         const near = Math.hypot(cx - (x + w / 2), cy - (y + h / 2)) < 70;
         const busy = performance.now() - moved < 250;
         if (busy && !near) {
+          trailing = true;
           // Trail the cursor, a little behind and to the side, with a lazy wobble.
           const tx = cx + 26 + Math.sin(t / 340) * 10, ty = cy + 20 + Math.cos(t / 410) * 8;
           const k = 1 - Math.exp(-dt * 3.2);
@@ -668,8 +674,10 @@ export function setupCondense(data, reading, options = {}) {
       }
       x = clamp(x, 8, innerWidth - w - 8);
       y = clamp(y, headerBottom() + 8, innerHeight - h - 8);
-      wrap.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
-      raf = requestAnimationFrame(frame);
+      const transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+      if (transform !== shown) { shown = transform; wrap.style.transform = transform; }
+      if (trailing) raf = requestAnimationFrame(frame);
+      else last = 0; // waking later starts with an ordinary frame, not a jump
     }
     return {
       get on() { return running; },
@@ -692,6 +700,8 @@ export function setupCondense(data, reading, options = {}) {
       destroy() { this.stop(); cancelAnimationFrame(raf); wrap.remove(); },
     };
   })();
+  // Reduced motion turned on mid-wander stops the button, as it stops the weave.
+  on(reducedMotion, "change", () => { if (reducedMotion.matches) wander.stop(); });
   on(window, "click", (ev) => {
     if (ev.target.closest?.(".cx-eli5, .cx-eli5-f")) {
       reading.calm?.(0);

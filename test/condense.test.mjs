@@ -195,3 +195,18 @@ test("importing the module touches no browser globals", async () => {
   assert.equal(typeof window, "undefined");
   assert.equal(typeof document, "undefined");
 });
+
+test("the wandering button rests when it stops trailing, and reduced motion stops it", () => {
+  const src = read("../src/condense.js");
+  const wander = src.slice(src.indexOf("const wander"), src.indexOf("on(window, \"click\""));
+  // The next frame is scheduled only while trailing the cursor.
+  assert.match(wander, /if \(trailing\) raf = requestAnimationFrame\(frame\);/);
+  assert.doesNotMatch(wander, /wrap\.style\.transform = `translate\([^`]*`;\s*raf = requestAnimationFrame\(frame\);/);
+  // Pointer move and resize wake the resting loop.
+  assert.match(wander, /cx = ev\.clientX; cy = ev\.clientY; moved = performance\.now\(\);\s*kick\(\);/);
+  assert.match(wander, /on\(window, "resize", kick\);/);
+  // The transform is written only when the rounded position changes.
+  assert.match(wander, /if \(transform !== shown\) \{ shown = transform; wrap\.style\.transform = transform; \}/);
+  // Reduced motion turned on mid-wander stops the button.
+  assert.match(src, /on\(reducedMotion, "change", \(\) => \{ if \(reducedMotion\.matches\) wander\.stop\(\); \}\);/);
+});
