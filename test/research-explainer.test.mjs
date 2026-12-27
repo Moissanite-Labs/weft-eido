@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   clamp,
@@ -64,4 +65,23 @@ test("a tiny radius rejects the candidate without changing the matrix", () => {
   assert.equal(stepped.accepted, 0);
   assert.deepEqual(stepped.matrix, cell.matrix);
   assert.ok(stepped.displacement > 0);
+});
+
+test("the tick loop keeps one pending frame and follows reduced motion changes", () => {
+  const src = readFileSync(new URL("../src/research-explainer.js", import.meta.url), "utf8");
+  // No list of scheduled ids grows for the life of the page.
+  assert.doesNotMatch(src, /frames\.push/);
+  assert.match(src, /let frame = 0;/);
+  // Starting refuses to schedule twice, and a tick that runs under reduced
+  // motion schedules nothing after it.
+  assert.match(src, /if \(frame \|\| reduced\?\.matches \|\| !config\.tick\) return;/);
+  assert.match(src, /if \(!reduced\?\.matches\) frame = window\.requestAnimationFrame\(tick\);/);
+  // Stop cancels the one pending frame.
+  assert.match(src, /const stop = \(\) => \{\s+if \(frame\) window\.cancelAnimationFrame\(frame\);\s+frame = 0;\s+\};/);
+  // A reduced motion change stops or restarts the loop, and destroy removes
+  // the listener and stops the loop.
+  assert.match(src, /if \(reduced\?\.matches\) stop\(\);\s+else start\(\);/);
+  assert.match(src, /reduced\?\.addEventListener\?\.\("change", onReducedChange\);/);
+  assert.match(src, /disposers\.push\(\(\) => reduced\?\.removeEventListener\?\.\("change", onReducedChange\)\);/);
+  assert.match(src, /destroy\(\) \{\s+stop\(\);/);
 });

@@ -160,7 +160,6 @@ export function mountResearchExplainer(root, config) {
   let state = config.initialState;
   const disposers = [];
   const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
-  const frames = [];
 
   const render = () => {
     const { width, height, ratio } = fitCanvasToDisplaySize(canvas, config.canvasOptions);
@@ -228,15 +227,29 @@ export function mountResearchExplainer(root, config) {
     disposers.push(() => window.removeEventListener("resize", render));
   }
 
+  // One pending frame id, not a list of every id ever scheduled. Turning
+  // reduced motion on stops the loop; turning it off starts it again.
+  let frame = 0;
+  const stop = () => {
+    if (frame) window.cancelAnimationFrame(frame);
+    frame = 0;
+  };
   const start = () => {
-    if (reduced?.matches || !config.tick) return;
+    if (frame || reduced?.matches || !config.tick) return;
     const tick = () => {
+      frame = 0;
       state = config.tick(state, root) ?? state;
       render();
-      frames.push(window.requestAnimationFrame(tick));
+      if (!reduced?.matches) frame = window.requestAnimationFrame(tick);
     };
-    frames.push(window.requestAnimationFrame(tick));
+    frame = window.requestAnimationFrame(tick);
   };
+  const onReducedChange = () => {
+    if (reduced?.matches) stop();
+    else start();
+  };
+  reduced?.addEventListener?.("change", onReducedChange);
+  disposers.push(() => reduced?.removeEventListener?.("change", onReducedChange));
   start();
   render();
 
@@ -244,7 +257,7 @@ export function mountResearchExplainer(root, config) {
     getState: () => state,
     render,
     destroy() {
-      for (const frame of frames) window.cancelAnimationFrame(frame);
+      stop();
       for (const dispose of disposers) dispose();
       resizeObserver?.disconnect();
     },
