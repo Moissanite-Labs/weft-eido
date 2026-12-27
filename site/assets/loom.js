@@ -905,6 +905,17 @@ function boot() {
   sizeMedium();
   cacheColumns();
   window.addEventListener("resize", () => { sizeMedium(); cacheColumns(); for (const s of scenes) s.dirty = true; kick(); });
+  // Moving to a display with a different density can keep the CSS size, so no resize fires.
+  const watchDensity = () => {
+    const mq = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+    mq.addEventListener?.("change", () => {
+      sizeMedium();
+      for (const s of scenes) s.dirty = true;
+      kick();
+      watchDensity(); // re-arm at the new density
+    }, { once: true });
+  };
+  watchDensity();
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { last = 0; kick(); } });
   initTheme();
   initCopy();

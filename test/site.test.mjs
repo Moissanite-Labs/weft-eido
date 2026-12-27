@@ -131,3 +131,17 @@ test("pages that import a reading module also link its stylesheet", () => {
     }
   }
 });
+
+test("a display density change re-sizes the medium and wakes resting figures", () => {
+  const loom = fs.readFileSync(path.join(siteDir, "assets", "loom.js"), "utf8");
+  // The watch is a resolution query built from the current density, so it
+  // fires when the density changes even if the CSS size does not.
+  assert.match(loom, /matchMedia\(`\(resolution: \$\{window\.devicePixelRatio\}dppx\)`\)/);
+  const watch = loom.match(/const watchDensity = \(\) => \{[\s\S]*?\n  \};/);
+  assert.ok(watch, "watchDensity is defined in boot()");
+  assert.match(watch[0], /sizeMedium\(\)/, "the medium re-reads the density");
+  assert.match(watch[0], /for \(const s of scenes\) s\.dirty = true;/, "resting figures redraw at the new scale");
+  assert.match(watch[0], /kick\(\)/, "the loop runs even if every figure was resting");
+  assert.match(watch[0], /watchDensity\(\); \/\/ re-arm/, "the query re-arms at the new density");
+  assert.match(loom, /\n  watchDensity\(\);\n/, "the watch starts at boot");
+});
