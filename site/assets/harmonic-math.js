@@ -188,17 +188,18 @@ export function plateResponse(modes, f, cols, rows, Q = 40) {
     const den = dr * dr + di * di;
     const cr = dr / den, ci = -di / den;
     if (Math.hypot(cr, ci) * md.f * md.f < 1e-3) continue;
+    const sx = Float64Array.from({ length: cols }, (_, i) => Math.sin(md.m * Math.PI * (i + 0.5) / cols));
     for (let j = 0; j < rows; j += 1) {
       const sy = Math.sin(md.n * Math.PI * (j + 0.5) / rows);
       for (let i = 0; i < cols; i += 1) {
-        const phi = Math.sin(md.m * Math.PI * (i + 0.5) / cols) * sy;
+        const phi = sx[i] * sy;
         re[j * cols + i] += phi * cr;
         im[j * cols + i] += phi * ci;
       }
     }
   }
   let max = 0;
-  for (let k = 0; k < out.length; k += 1) { out[k] = Math.hypot(re[k], im[k]); if (out[k] > max) max = out[k]; }
+  for (let k = 0; k < out.length; k += 1) { out[k] = Math.sqrt(re[k] * re[k] + im[k] * im[k]); if (out[k] > max) max = out[k]; }
   if (max > 0) for (let k = 0; k < out.length; k += 1) out[k] /= max;
   return out;
 }

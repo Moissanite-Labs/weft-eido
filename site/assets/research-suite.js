@@ -69,6 +69,7 @@ function initCell() {
   let seed = 1, manual = 0, since = 0;
   let R = clamp(Number(rIn?.value ?? CELL.R), CELL.R_MIN, CELL.R_MAX);
   let walk = runCell(seed, R, 0);
+  let drawnAt = -1; // proposals on the page
   const wanted = (still) => (still ? BUDGET : Math.min(BUDGET, Math.floor(since * RATE))) + manual;
 
   rIn?.addEventListener("input", () => {
@@ -107,9 +108,11 @@ function initCell() {
   };
 
   const handle = scene(canvas, {
-    frame(ctx, { dt, w, h, pal, reduced: still }) {
+    frame(ctx, { dt, w, h, pal, reduced: still, dirty }) {
       since += dt;
       const n = wanted(still);
+      if (!dirty && n === drawnAt) return true; // no new proposal yet: what is drawn still stands
+      drawnAt = n;
       while (walk.history.length < n) walk.step(R);
       ctx.clearRect(0, 0, w, h);
       const wide = w >= 620;
@@ -188,7 +191,10 @@ function initCell() {
       ctx.font = mono(10);
       ctx.fillStyle = pal.trough(0.9); ctx.fillText("○ rejected candidate", L + 6, T + 20);
       ctx.fillStyle = pal.crest(1); ctx.fillText("— where W stands", L + 6, T + 34);
-      describe(still);
+      // Every proposal made while it draws itself in is on the page: rest until a press asks for more.
+      const settled = !still && since * RATE >= BUDGET;
+      describe(still || settled);
+      return !settled;
     },
   });
   describe(true);
@@ -355,6 +361,7 @@ function initMorph() {
       });
       ctx.font = mono(11);
       for (const e of spread(ends, 13, cT, cB)) { ctx.fillStyle = pal.voice(e.vi, e.sel ? 1 : 0.6); ctx.fillText(E11_SHORT[e.a], cR + 10, e.y); }
+      return frac < 1 || reach < E11.D_MAX;
     },
   });
   describe();
@@ -542,6 +549,7 @@ function initGraft() {
         const [lx, ly] = spots.find(([x, y]) => !crosses(x, y)) || spots[0] || [px + 10, py - 12];
         ctx.fillText(label, lx, ly);
       }
+      return grow < 1 || proj < 1 || reach < E12.SHIFT_MAX;
     },
   });
   describe();
