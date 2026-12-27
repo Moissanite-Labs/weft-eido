@@ -124,6 +124,7 @@ hr { border: 0; block-size: var(--hair); background: var(--line); margin: 0; }
 .visually-hidden { clip-path: inset(50%); block-size: var(--hair); inline-size: var(--hair); overflow: hidden; white-space: nowrap; }
 .skip { clip-path: inset(50%); block-size: var(--hair); overflow: hidden; display: block; }
 .skip:focus { clip-path: none; block-size: auto; padding: 0.5rem 0.75rem; background: var(--ink); color: var(--bg); }
+main#main:focus { outline: none; }
 
 /* ---------- The thread: one line of navigation ---------- */
 .weft-nav {
