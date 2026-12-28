@@ -91,6 +91,7 @@ export function mountCellDemo(host, { count = 9, width = 640, height = 380, cont
   // Groups speak in the palette's voices: crest, trough, node.
   let layout = null;
   let items = [];
+  let picked = null;
 
   const draw = () => {
     const rnd = seeded(state.seed);
@@ -122,12 +123,18 @@ export function mountCellDemo(host, { count = 9, width = 640, height = 380, cont
       g.append(r, t);
       svg.append(g);
     }
+    // A redraw resets the readout and rebuilds the cell nodes, so the
+    // next pointer move must write the pick again even over the same cell.
+    picked = null;
     readout.textContent = `${layout.fits ? "fits" : "does not fit"} · side scale ${layout.scale.toFixed(2)} · area ratio of c1 to c2 = value ratio ${(items[0].weight / items[1].weight).toFixed(2)}`;
   };
 
   const pick = (ev) => {
     const r = svg.getBoundingClientRect();
     const i = hitTest(layout, ((ev.clientX - r.left) / r.width) * state.width, ((ev.clientY - r.top) / r.height) * state.height);
+    // Moves over one cell would rewrite the same live readout each time.
+    if (i === picked) return;
+    picked = i;
     svg.querySelectorAll(".hit").forEach((n) => n.classList.remove("hit"));
     if (i >= 0) {
       svg.querySelector(`g[data-index="${i}"]`)?.classList.add("hit");

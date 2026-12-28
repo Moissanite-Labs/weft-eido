@@ -107,3 +107,11 @@ test("recorded audio carries its non-commercial licence", () => {
   assert.match(fs.readFileSync(licence, "utf8"), /CC BY-NC 4\.0/);
   assert.match(fs.readFileSync(path.join(repo, "NOTICE"), "utf8"), /CC BY-NC 4\.0/);
 });
+
+test("pointer handlers guard against the state they already hold", () => {
+  const demos = fs.readFileSync(path.join(siteDir, "assets", "demos.js"), "utf8");
+  assert.match(demos, /if \(i === picked\) return;/, "cell pick returns on a repeat cell");
+  assert.match(demos, /picked = null;\s*\n\s*readout\.textContent/, "cell redraw forgets the pick before resetting the readout");
+  assert.match(js, /let painted = false;/, "ratio setter tracks its first paint");
+  assert.match(js, /if \(painted && next === S\.ratio\) return;/, "ratio setter returns on an unchanged ratio after painting once");
+});

@@ -97,7 +97,12 @@ export function mountSimplexPad(container, { labels, weights = [1, 0, 0], hues =
     svg.setAttribute("aria-valuetext", labels.map((l, i) => `${l} ${Math.round(current[i] * 100)}%`).join(", "));
   };
   const set = (w, emit = true) => {
-    current = projectToSimplex(w);
+    const next = projectToSimplex(w);
+    // A drag outside a vertex, an arrow key into a boundary, and a preset
+    // button for the blend already shown all land on the current weights.
+    // Drawing and emitting again would only repeat the same state.
+    if (next.every((x, i) => x === current[i])) return;
+    current = next;
     draw();
     if (emit && onChange) onChange(current.slice());
   };

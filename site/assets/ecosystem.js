@@ -132,8 +132,15 @@ function initSuperposition() {
   if (!canvas || !input) return;
   let T = 0;       // time in base cycles
   let delta = 0;   // phase drift, accumulated from detuning
+  let painted = false;
   const setRatio = (r, fromPointer = false) => {
-    S.ratio = clamp(r, 1, 2);
+    const next = clamp(r, 1, 2);
+    // A vertical move keeps the pointer x, and a move past either end
+    // clamps to the same ratio. Neither needs a rewrite or a redraw.
+    // The first call still paints, at the starting ratio.
+    if (painted && next === S.ratio) return;
+    painted = true;
+    S.ratio = next;
     input.value = S.ratio.toFixed(3);
     if (out) out.textContent = S.ratio.toFixed(3);
     if (fromPointer) handle.invalidate();
