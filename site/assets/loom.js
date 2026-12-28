@@ -319,12 +319,19 @@ function initTelemetry() {
   }, { passive: true });
   // A link remembers where it was pressed, so the next page arrives from there.
   document.addEventListener("click", (ev) => {
+    // Only a plain click navigates this tab. A modified click opens another
+    // tab or window, and its point must not wait for a later navigation.
+    if (ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
     const a = ev.target.closest?.("a[href]");
-    if (!a || a.target === "_blank" || a.hasAttribute("download")) return;
+    if (!a || (a.target && a.target !== "_self") || a.hasAttribute("download")) return;
     let url;
     try { url = new URL(a.href, location.href); } catch (e) { return; }
     if (url.origin !== location.origin || (url.pathname === location.pathname && url.hash)) return;
-    store("session", "eido-origin", JSON.stringify({ x: ev.clientX / S.vw, y: ev.clientY / S.vh }));
+    // A keyboard click carries no pointer position. The link box stands in.
+    const r = ev.detail ? null : a.getBoundingClientRect();
+    const x = r ? r.left + r.width / 2 : ev.clientX;
+    const y = r ? r.top + r.height / 2 : ev.clientY;
+    store("session", "eido-origin", JSON.stringify({ x: x / S.vw, y: y / S.vh }));
   });
 }
 
@@ -867,30 +874,42 @@ function initCopy() {
   document.addEventListener("click", async (ev) => {
     const btn = ev.target.closest?.("button.copy");
     if (!btn) return;
-    const target = btn.dataset.copyTarget && document.querySelector(btn.dataset.copyTarget);
-    const ok = await copyText(btn.dataset.copyText ?? target?.textContent ?? "");
+    const seq = (btn._copySeq = (btn._copySeq || 0) + 1); // only the latest press paints
     const label = btn.dataset.label || btn.textContent;
     btn.dataset.label = label;
+    const target = btn.dataset.copyTarget && document.querySelector(btn.dataset.copyTarget);
+    // A source block still loading holds its placeholder, not the source.
+    const notReady = target?.dataset.src && target.dataset.srcState !== "ready";
+    const text = btn.dataset.copyText ?? (notReady ? "" : target?.textContent ?? "");
+    const ok = text ? await copyText(text) : false;
+    if (seq !== btn._copySeq) return;
     btn.textContent = ok ? "Copied" : "Copy failed";
     btn.dataset.state = ok ? "copied" : "failed";
-    status.textContent = ok ? "Copied to clipboard" : "Copy failed";
+    status.textContent = ""; // clear first, so a repeat result announces again
+    requestAnimationFrame(() => {
+      if (seq === btn._copySeq) status.textContent = ok ? "Copied to clipboard" : notReady ? "Source not loaded yet" : "Copy failed";
+    });
     clearTimeout(btn._t);
     btn._t = setTimeout(() => { btn.textContent = label; delete btn.dataset.state; status.textContent = ""; }, 1800);
   });
 }
 async function initSources() {
-  for (const code of document.querySelectorAll("code[data-src]")) {
+  // In parallel: the last block on a page does not wait for the ones before it.
+  await Promise.all([...document.querySelectorAll("code[data-src]")].map(async (code) => {
+    code.dataset.srcState = "loading";
     try {
       const res = await fetch(code.dataset.src);
       if (!res.ok) throw new Error(`${res.status}`);
       const text = await res.text();
       code.textContent = text;
+      code.dataset.srcState = "ready";
       const cap = code.closest("figure")?.querySelector("[data-lines]");
       if (cap) cap.textContent = ` · ${text.split("\n").length} lines`;
     } catch (e) {
       code.textContent = `Could not load ${code.dataset.src} (${e.message}). Open it on GitHub instead.`;
+      code.dataset.srcState = "failed";
     }
-  }
+  }));
 }
 
 /* ------------------------------------------------------------------ */
