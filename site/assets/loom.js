@@ -845,6 +845,22 @@ function initTheme() {
     ripple(r.left + r.width / 2, r.top + r.height / 2, 1);
   });
   lightMQ.addEventListener?.("change", () => { if (pref === "system") applyTheme(pref); });
+  // A choice made in another tab lands here too. The theme writes nothing
+  // back, and setHue rests on a matching hue, so tabs cannot bounce events.
+  window.addEventListener("storage", (ev) => {
+    let local = null;
+    try { local = window.localStorage; } catch (e) { /* storage may be blocked */ }
+    if (ev.storageArea && local && ev.storageArea !== local) return;
+    if (ev.key === "eido-theme" || ev.key === null) {
+      const next = THEMES.includes(ev.newValue) ? ev.newValue : "system";
+      if (next === pref) return;
+      pref = next;
+      applyTheme(pref);
+    } else if (ev.key === "eido-tide-hue") {
+      const hue = parseInt(ev.newValue || "", 10);
+      if (isFinite(hue)) setHue(hue);
+    }
+  });
 }
 
 async function copyText(text) {
