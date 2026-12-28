@@ -1,6 +1,6 @@
 // Cross-tab theme and hue sync (#137, proposals 1 and 2).
-// The page runs in a browser, so this replays the real theme functions from
-// site/assets/loom.js with fake storage events.
+// The page runs in a browser, so this replays the real theme and hue
+// functions from site/assets/loom.js with fake storage events.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -10,15 +10,23 @@ import { fileURLToPath } from "node:url";
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const js = fs.readFileSync(path.join(repo, "site", "assets", "loom.js"), "utf8");
 
-function harness(startPref = "system", systemLight = true) {
+function harness(startPref = "system", systemLight = true, opts = {}) {
   const start = js.indexOf("const THEMES");
   const end = js.indexOf("\nasync function copyText", start);
   assert.ok(start >= 0 && end > start, "theme functions found in loom.js");
   const src = js.slice(start, end);
+  const hueStart = js.indexOf("/** Set the site hue");
+  const hueEnd = js.indexOf("\n", js.indexOf("export const getHue", hueStart));
+  assert.ok(hueStart >= 0 && hueEnd > hueStart, "hue functions found in loom.js");
+  const hueSrc = js.slice(hueStart, hueEnd)
+    .replace("export function setHue", "function setHue")
+    .replace("export const getHue", "const getHue");
   const attrs = new Map([["data-pref", startPref]]);
+  const style = new Map();
   const root = {
     getAttribute: (k) => attrs.get(k) ?? null,
     setAttribute: (k, v) => attrs.set(k, v),
+    style: { setProperty: (k, v) => style.set(k, v) },
   };
   const btn = {
     textContent: "",
@@ -40,18 +48,17 @@ function harness(startPref = "system", systemLight = true) {
   let repaints = 0;
   const refreshPalette = () => { repaints += 1; };
   const stored = [];
-  const store = (kind, key, value) => stored.push([kind, key, value]);
-  const hues = [];
-  const setHue = (deg) => hues.push(deg);
+  const store = opts.store ?? ((kind, key, value) => stored.push([kind, key, value]));
+  const S = { hue: opts.hue ?? 0 };
   const ripple = () => {};
-  const initTheme = new Function(
-    "root", "document", "window", "lightMQ", "refreshPalette", "store", "setHue", "ripple",
-    `${src}; return initTheme;`,
-  )(root, document, window, lightMQ, refreshPalette, store, setHue, ripple);
+  const { initTheme, setHue, getHue } = new Function(
+    "root", "document", "window", "lightMQ", "refreshPalette", "store", "ripple", "S",
+    `${hueSrc}\n${src}; return { initTheme, setHue, getHue };`,
+  )(root, document, window, lightMQ, refreshPalette, store, ripple, S);
   initTheme();
   const fire = (ev) => handlers.window.storage({ storageArea: localStorage, ...ev });
   const click = () => handlers.document.click({ target: { closest: () => btn } });
-  return { attrs, btn, fire, click, stored, hues, localStorage, repaints: () => repaints };
+  return { attrs, btn, fire, click, stored, style, setHue, getHue, localStorage, repaints: () => repaints };
 }
 
 test("a theme chosen in another tab applies here, and the next press cycles from it", () => {
@@ -84,12 +91,45 @@ test("a missing or unknown theme value reads as system", () => {
   assert.equal(h2.attrs.get("data-theme"), "dark");
 });
 
-test("a hue from another tab goes through setHue, junk does not", () => {
+test("a hue from another tab shows here and writes nothing back, junk does not", () => {
   const h = harness();
   h.fire({ key: "eido-tide-hue", newValue: "210" });
   h.fire({ key: "eido-tide-hue", newValue: null });
   h.fire({ key: "eido-tide-hue", newValue: "warm" });
-  assert.deepEqual(h.hues, [210]);
+  assert.equal(h.getHue(), 210);
+  assert.equal(h.style.get("--eco-hue"), "210");
+  assert.deepEqual(h.stored, [], "the receiver stores nothing");
+});
+
+test("stale queued hue events settle: two local writes, no write back", () => {
+  const writes = [];
+  const queue = [];
+  const tabs = [];
+  const makeTab = () => {
+    const tab = {};
+    const store = (kind, key, value) => {
+      writes.push([key, value]);
+      for (const other of tabs) if (other !== tab) queue.push({ to: other, key, newValue: value });
+    };
+    Object.assign(tab, harness("system", true, { store, hue: 0 }));
+    tabs.push(tab);
+    return tab;
+  };
+  const a = makeTab();
+  const b = makeTab();
+  a.setHue(10);
+  a.setHue(20);
+  let rounds = 0;
+  while (queue.length && rounds < 20) {
+    rounds += 1;
+    for (const ev of queue.splice(0)) ev.to.fire({ key: ev.key, newValue: ev.newValue });
+  }
+  assert.deepEqual(writes, [["eido-tide-hue", "10"], ["eido-tide-hue", "20"]],
+    "the two local writes are the only persistent writes");
+  assert.equal(queue.length, 0, "no events still queued");
+  assert.equal(a.getHue(), 20);
+  assert.equal(b.getHue(), 20);
+  assert.equal(b.style.get("--eco-hue"), "20");
 });
 
 test("events from session storage or other keys act on nothing", () => {
@@ -100,5 +140,5 @@ test("events from session storage or other keys act on nothing", () => {
   h.fire({ key: "eido-tide-hue", newValue: "90", storageArea: { name: "session" } });
   assert.equal(h.attrs.get("data-pref"), "light");
   assert.equal(h.repaints(), before);
-  assert.deepEqual(h.hues, []);
+  assert.equal(h.getHue(), 0);
 });

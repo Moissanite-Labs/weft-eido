@@ -83,14 +83,15 @@ function refreshPalette() {
 }
 
 /** Set the site hue in degrees. It is carried to every page for the rest of the visit. */
-export function setHue(deg) {
+function applyHue(deg, persist) {
   const h = ((Math.round(deg) % 360) + 360) % 360;
   if (h === S.hue) return;
   S.hue = h;
   root.style.setProperty("--eco-hue", String(h));
-  store("local", "eido-tide-hue", String(h));
+  if (persist) store("local", "eido-tide-hue", String(h));
   refreshPalette();
 }
+export function setHue(deg) { applyHue(deg, true); }
 export const getHue = () => S.hue;
 
 /** Let a page feed the medium: amps (array of partial amplitudes) or null to release. */
@@ -845,8 +846,8 @@ function initTheme() {
     ripple(r.left + r.width / 2, r.top + r.height / 2, 1);
   });
   lightMQ.addEventListener?.("change", () => { if (pref === "system") applyTheme(pref); });
-  // A choice made in another tab lands here too. The theme writes nothing
-  // back, and setHue rests on a matching hue, so tabs cannot bounce events.
+  // A choice made in another tab lands here too. Neither path writes back:
+  // a stale queued hue event must not store an old value over a newer one.
   window.addEventListener("storage", (ev) => {
     let local = null;
     try { local = window.localStorage; } catch (e) { /* storage may be blocked */ }
@@ -858,7 +859,7 @@ function initTheme() {
       applyTheme(pref);
     } else if (ev.key === "eido-tide-hue") {
       const hue = parseInt(ev.newValue || "", 10);
-      if (isFinite(hue)) setHue(hue);
+      if (isFinite(hue)) applyHue(hue, false);
     }
   });
 }
