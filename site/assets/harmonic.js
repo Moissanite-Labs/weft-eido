@@ -264,9 +264,10 @@ function initRoughness() {
   };
   pressable([...document.querySelectorAll("[data-timbre]")], (b) => { stretchTarget = Number(b.dataset.timbre); sweepStart = null; handle.invalidate(); });
   const toAlpha = (ev) => { const r = canvas.getBoundingClientRect(); return A0 + clamp01((ev.clientX - r.left - 30) / (r.width - 44)) * (A1 - A0); };
-  canvas.addEventListener("pointermove", (ev) => { probe = toAlpha(ev); handle.invalidate(); });
-  canvas.addEventListener("pointerleave", () => { probe = null; handle.invalidate(); });
-  canvas.addEventListener("pointerdown", (ev) => { probe = toAlpha(ev); handle.invalidate(); });
+  const setProbe = (next) => { if (next === probe) return; probe = next; handle.invalidate(); };
+  canvas.addEventListener("pointermove", (ev) => setProbe(toAlpha(ev)));
+  canvas.addEventListener("pointerleave", () => setProbe(null));
+  canvas.addEventListener("pointerdown", (ev) => setProbe(toAlpha(ev)));
 
   const handle = scene(canvas, {
     frame(ctx, { t, dt, w, h, pal, reduced: still }) {
@@ -445,7 +446,7 @@ function initTongues() {
     const [r, g, b] = pal.voiceRgb(Math.min(6, near.q - 1));
     img.data[k] = r; img.data[k + 1] = g; img.data[k + 2] = b; img.data[k + 3] = Math.round(255 * (near.q === 1 ? 0.38 : 0.3 + 0.62 / Math.sqrt(near.q)));
   };
-  const toProbe = (ev) => { const r = canvas.getBoundingClientRect(); probe = { omega: clamp01((ev.clientX - r.left) / r.width), K: clamp01(1 - (ev.clientY - r.top) / r.height) }; handle.invalidate(); };
+  const toProbe = (ev) => { const r = canvas.getBoundingClientRect(); const next = { omega: clamp01((ev.clientX - r.left) / r.width), K: clamp01(1 - (ev.clientY - r.top) / r.height) }; if (next.omega === probe.omega && next.K === probe.K) return; probe = next; handle.invalidate(); };
   canvas.addEventListener("pointermove", toProbe);
   canvas.addEventListener("pointerdown", toProbe);
   onPalette(() => { done = 0; });
