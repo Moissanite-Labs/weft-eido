@@ -593,8 +593,10 @@ function measureScene(s) { s.w = s.canvas.clientWidth; s.h = s.canvas.clientHeig
  * something changed, so draw the settled state.
  * Two ways to draw less: set `impl.calm` for a figure that moves slowly enough
  * for half rate, and return false from frame() once the next frame would look
- * the same. A settled figure rests until invalidate(), a resize, a new palette
- * or its return to view.
+ * the same. A settled figure rests until one of these wakes it:
+ * invalidate(), its own size changing, the window resizing, a new palette,
+ * its return to view, reduced motion changing, or the display density
+ * changing. That is the whole list. A new wake path belongs in this list.
  * Returns { invalidate() } to ask for a redraw after input.
  */
 export function scene(canvas, impl) {
