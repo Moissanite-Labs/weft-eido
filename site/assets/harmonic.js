@@ -809,9 +809,16 @@ function initSoundtrack() {
       } catch (e) { analyser = null; }
     };
     const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+    let scrubbing = false, paintedClock = "", paintedWords = "";
     const paintTime = () => {
-      if (time) time.textContent = `${clock(media.currentTime || 0)} / ${clock(media.duration || 0)}`;
-      if (seek && Number.isFinite(media.duration)) seek.value = String((media.currentTime / media.duration) * 1000 || 0);
+      const now = clock(media.currentTime || 0), whole = clock(media.duration || 0);
+      const label = `${now} / ${whole}`;
+      if (time && label !== paintedClock) { paintedClock = label; time.textContent = label; }
+      if (seek && Number.isFinite(media.duration) && media.duration > 0) {
+        if (!scrubbing) seek.value = String(Math.round((media.currentTime / media.duration) * 1000) || 0);
+        const words = `${now} of ${whole}`;
+        if (words !== paintedWords) { paintedWords = words; seek.setAttribute("aria-valuetext", words); }
+      }
     };
     btn.addEventListener("click", () => {
       for (const other of players) if (other !== host) { const o = other.querySelector("audio"); if (o && !o.paused) o.pause(); }
@@ -821,9 +828,15 @@ function initSoundtrack() {
       const r = btn.getBoundingClientRect(); ripple(r.left + r.width / 2, r.top + r.height / 2, 1);
     });
     media.addEventListener("play", () => { btn.textContent = "Pause"; btn.setAttribute("aria-pressed", "true"); });
-    media.addEventListener("pause", () => { btn.textContent = "Play"; btn.setAttribute("aria-pressed", "false"); drive(null); });
+    const paintStopped = () => { btn.textContent = "Play"; btn.setAttribute("aria-pressed", "false"); drive(null); paintTime(); };
+    media.addEventListener("pause", paintStopped);
+    media.addEventListener("ended", paintStopped);
     media.addEventListener("timeupdate", paintTime);
     media.addEventListener("loadedmetadata", paintTime);
+    seek?.addEventListener("pointerdown", () => { scrubbing = true; });
+    for (const done of ["pointerup", "pointercancel"]) {
+      seek?.addEventListener(done, () => { scrubbing = false; paintTime(); });
+    }
     seek?.addEventListener("input", () => { if (Number.isFinite(media.duration)) media.currentTime = (Number(seek.value) / 1000) * media.duration; });
     // Lyrics follow the song.
     const cues = [...document.querySelectorAll(`[data-cues="${host.id}"] li`)];
