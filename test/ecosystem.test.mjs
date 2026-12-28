@@ -115,3 +115,9 @@ test("pointer handlers guard against the state they already hold", () => {
   assert.match(js, /let painted = false;/, "ratio setter tracks its first paint");
   assert.match(js, /if \(painted && next === S\.ratio\) return;/, "ratio setter returns on an unchanged ratio after painting once");
 });
+
+test("the projection write goes through the guarded root writer", () => {
+  assert.match(js, /function setVar\(name, value, digits = 2\)/, "the guarded writer takes a precision, two places by default");
+  assert.match(js, /setVar\("--ar-w", ar, 3\);/, "the projection keeps three places and writes only on change");
+  assert.equal((js.match(/style\.setProperty\(/g) || []).length, 1, "the guarded writer holds the only root variable write");
+});
