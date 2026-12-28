@@ -871,10 +871,13 @@ function initCopy() {
   status.setAttribute("role", "status");
   status.setAttribute("aria-live", "polite");
   document.body.appendChild(status);
+  let copyAction = 0; // the status region is shared, so only the latest press on any button speaks
   document.addEventListener("click", async (ev) => {
     const btn = ev.target.closest?.("button.copy");
     if (!btn) return;
     const seq = (btn._copySeq = (btn._copySeq || 0) + 1); // only the latest press paints
+    const action = ++copyAction;
+    const latest = () => action === copyAction;
     const label = btn.dataset.label || btn.textContent;
     btn.dataset.label = label;
     const target = btn.dataset.copyTarget && document.querySelector(btn.dataset.copyTarget);
@@ -885,12 +888,12 @@ function initCopy() {
     if (seq !== btn._copySeq) return;
     btn.textContent = ok ? "Copied" : "Copy failed";
     btn.dataset.state = ok ? "copied" : "failed";
-    status.textContent = ""; // clear first, so a repeat result announces again
+    if (latest()) status.textContent = ""; // clear first, so a repeat result announces again
     requestAnimationFrame(() => {
-      if (seq === btn._copySeq) status.textContent = ok ? "Copied to clipboard" : notReady ? "Source not loaded yet" : "Copy failed";
+      if (latest()) status.textContent = ok ? "Copied to clipboard" : notReady ? "Source not loaded yet" : "Copy failed";
     });
     clearTimeout(btn._t);
-    btn._t = setTimeout(() => { btn.textContent = label; delete btn.dataset.state; status.textContent = ""; }, 1800);
+    btn._t = setTimeout(() => { btn.textContent = label; delete btn.dataset.state; if (latest()) status.textContent = ""; }, 1800);
   });
 }
 async function initSources() {
