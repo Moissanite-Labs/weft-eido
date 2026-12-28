@@ -22,7 +22,7 @@
 // a pointer event, and a failsafe in theme.js shows the page if this file
 // fails to load.
 
-import { TIDE_HUE, oklchToRgb, LOOM, PACE, TAU, clamp, clamp01, smooth, partialAmps, rippleAt, bandSpan, mediumScale, rectReach, frontSpeed, unfoldProgress, frontOrigin, palette, threadGap } from "./loom-core.js";
+import { TIDE_HUE, oklchToRgb, LOOM, PACE, TAU, clamp, clamp01, smooth, partialAmps, rippleAt, bandSpan, mediumScale, calmWakeDelay, rectReach, frontSpeed, unfoldProgress, frontOrigin, palette, threadGap } from "./loom-core.js";
 import { glyphBit, fontCode, encodeFontTable, GLYPH_COLS, GLYPH_ROWS, GLYPH_ADVANCE } from "../../src/glyph-font.js";
 import { attention } from "../../src/reading-weave.js";
 
@@ -792,7 +792,26 @@ export function onFrame(fn) { hooks.add(fn); kick(); return () => hooks.delete(f
 /** Run fn(palette) whenever theme or hue changes. */
 export function onPalette(fn) { repaint.add(fn); return () => repaint.delete(fn); }
 
-let raf = 0, last = 0;
+let raf = 0, last = 0, calmTimer = 0;
+/** Work that needs the next display frame, not the calm due time. */
+function frameBusy() {
+  if (S.ripples.length || genesis !== null || S.genesis < 1 || S.drive !== null) return true;
+  if (pendingEntry.length || hooks.size || S.sy !== mediumSy) return true;
+  for (const u of units.values()) if (u.front) return true;
+  // A visible figure that is dirty, still moving, or calm keeps full rate.
+  // Calm figures alternate with the medium, so their wakes stay on display frames.
+  for (const s of scenes) if (s.visible && (s.dirty || !s.rest)) return true;
+  return false;
+}
+function scheduleNext(nowMs) {
+  if (reduced() || document.hidden) return;
+  const delay = frameBusy() ? 0 : calmWakeDelay(nowMs, mediumAt);
+  if (delay > 0) {
+    calmTimer = setTimeout(() => { calmTimer = 0; kick(); }, delay);
+    return;
+  }
+  raf = requestAnimationFrame(frame);
+}
 function frame(nowMs) {
   raf = 0;
   const red = reduced();
@@ -812,10 +831,13 @@ function frame(nowMs) {
   }
   runScenes(nowMs, mediumRested);
   for (const fn of hooks) { try { fn(nowMs, dt); } catch (e) { console.error("loom hook", e); } }
-  if (!red && !document.hidden) raf = requestAnimationFrame(frame);
+  if (!red) scheduleNext(nowMs);
 }
 /** Ask for a frame. Under reduced motion this draws once; otherwise it keeps the loop alive. */
-export function kick() { if (!raf) raf = requestAnimationFrame(frame); }
+export function kick() {
+  if (calmTimer) { clearTimeout(calmTimer); calmTimer = 0; }
+  if (!raf) raf = requestAnimationFrame(frame);
+}
 
 /* ------------------------------------------------------------------ */
 /* Shared page behaviour: theme, copy buttons, live source blocks      */
