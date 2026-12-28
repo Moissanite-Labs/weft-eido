@@ -21,6 +21,7 @@ const mono = (px) => `${px}px ui-monospace, "SF Mono", Menlo, monospace`;
 const sci = (v) => (Math.abs(v) < 1e-6 ? v.toExponential(1) : v.toFixed(3));
 const pressable = (buttons, onPick) => {
   for (const b of buttons) b.addEventListener("click", () => {
+    if (b.getAttribute("aria-pressed") === "true") return; // already the choice: a repeat click changes nothing
     for (const o of buttons) o.setAttribute("aria-pressed", o === b ? "true" : "false");
     onPick(b);
   });

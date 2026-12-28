@@ -31,6 +31,7 @@ const exact = (q, d = 5, signed = false) => {
 };
 const pressable = (buttons, onPick) => {
   for (const b of buttons) b.addEventListener("click", () => {
+    if (b.getAttribute("aria-pressed") === "true") return; // already the choice: a repeat click changes nothing
     for (const o of buttons) o.setAttribute("aria-pressed", o === b ? "true" : "false");
     onPick(b);
   });
@@ -116,7 +117,7 @@ function initControls() {
   inPH?.addEventListener("input", () => { state.pH = fix(inPH.value, 3); state.preset = null; changed(); });
   inA?.addEventListener("input", () => { state.alpha = fix(inA.value, 3); state.preset = null; changed(); });
   inEps?.addEventListener("input", () => { state.eps = Number(inEps.value); changed(); });
-  bench?.addEventListener("click", () => { state.eps = EPS_BENCH; if (inEps) inEps.value = "0.0165"; changed(); });
+  bench?.addEventListener("click", () => { if (state.eps === EPS_BENCH) return; state.eps = EPS_BENCH; if (inEps) inEps.value = "0.0165"; changed(); });
   listeners.push(paint);
   toInputs(); paint();
   return { setAlpha(a) { state.alpha = fix(clamp(a, 0, 0.3), 3); state.preset = null; toInputs(); changed(); } };
