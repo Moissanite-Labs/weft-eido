@@ -168,8 +168,10 @@ export function mountResearchExplainer(root, config) {
     ctx.clearRect(0, 0, width, height);
     config.render?.(ctx, state, { width, height, ratio });
     for (const [name, value] of Object.entries(config.kpis?.(state) ?? {})) {
-      const target = root.querySelector(`[data-kpi="${name}"]`);
-      if (target) target.textContent = String(value);
+      const text = String(value);
+      for (const target of root.querySelectorAll(`[data-kpi="${name}"]`)) {
+        if (target.textContent !== text) target.textContent = text;
+      }
     }
   };
 
@@ -188,10 +190,13 @@ export function mountResearchExplainer(root, config) {
     const name = group.dataset.segmentGroup;
     for (const button of group.querySelectorAll("button[data-segment]")) {
       const onClick = () => {
+        if (button.classList.contains("is-active") && button.getAttribute("aria-pressed") === "true") return;
         state = config.segment?.(state, name, button.dataset.segment, root) ?? state;
         for (const sibling of group.querySelectorAll("button[data-segment]")) {
-          sibling.classList.toggle("is-active", sibling === button);
-          sibling.setAttribute("aria-pressed", sibling === button ? "true" : "false");
+          const active = sibling === button;
+          if (sibling.classList.contains("is-active") !== active) sibling.classList.toggle("is-active", active);
+          const pressed = active ? "true" : "false";
+          if (sibling.getAttribute("aria-pressed") !== pressed) sibling.setAttribute("aria-pressed", pressed);
         }
         render();
       };
@@ -202,12 +207,14 @@ export function mountResearchExplainer(root, config) {
 
   for (const input of root.querySelectorAll("input[data-range]")) {
     const name = input.dataset.range;
-    const output = root.querySelector(`[data-range-output="${name}"]`);
     const sync = () => {
       const min = Number(input.min);
       const max = Number(input.max);
-      input.style.setProperty("--progress", `${rangeProgress(input.value, min, max).toFixed(1)}%`);
-      if (output) output.textContent = input.value;
+      const progress = `${rangeProgress(input.value, min, max).toFixed(1)}%`;
+      if (input.style.getPropertyValue?.("--progress") !== progress) input.style.setProperty("--progress", progress);
+      for (const output of root.querySelectorAll(`[data-range-output="${name}"]`)) {
+        if (output.textContent !== input.value) output.textContent = input.value;
+      }
     };
     const onInput = () => {
       state = config.range?.(state, name, Number(input.value), root) ?? state;
