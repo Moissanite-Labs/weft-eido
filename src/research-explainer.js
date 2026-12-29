@@ -155,6 +155,41 @@ export function fitCanvasToDisplaySize(canvas, options = {}) {
 export function mountResearchExplainer(root, config) {
   const canvas = root.querySelector("[data-stage]");
   if (!canvas) throw new Error("research explainer needs a [data-stage] canvas");
+  // A button with no type attribute is a submit button, and the click
+  // handlers never stopped the default. Inside a form the first click
+  // submitted and reloaded the page. A reset button moved the sliders
+  // with no input event. An action link followed its href. Check the
+  // controls before registering anything.
+  const actionButtons = [...root.querySelectorAll("[data-action]")];
+  const segmentGroups = [...root.querySelectorAll("[data-segment-group]")];
+  const controlGaps = [];
+  const describeControl = (el) => {
+    const tag = String(el.tagName ?? "").toLowerCase() || "element";
+    const article = /^[aeiou]/.test(tag) ? "an" : "a";
+    return el.type ? `${article} ${tag} type="${el.type}"` : `${article} ${tag}`;
+  };
+  for (const button of actionButtons) {
+    const tag = String(button.tagName ?? "").toUpperCase();
+    if (!((tag === "BUTTON" || tag === "INPUT") && button.type === "button")) {
+      controlGaps.push(
+        `action "${button.dataset.action}" is ${describeControl(button)}, needs type="button"`,
+      );
+    }
+  }
+  for (const group of segmentGroups) {
+    for (const button of group.querySelectorAll("button[data-segment]")) {
+      if (button.type !== "button") {
+        controlGaps.push(
+          `segment "${group.dataset.segmentGroup}/${button.dataset.segment}" is ${describeControl(button)}, needs type="button"`,
+        );
+      }
+    }
+  }
+  if (controlGaps.length > 0) {
+    throw new Error(
+      `research explainer controls do not fit the wiring: ${controlGaps.join(", ")}`,
+    );
+  }
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("could not acquire a 2D canvas context");
   let state = config.initialState;
@@ -173,10 +208,11 @@ export function mountResearchExplainer(root, config) {
     }
   };
 
-  for (const button of root.querySelectorAll("[data-action]")) {
+  for (const button of actionButtons) {
     const action = config.actions?.[button.dataset.action];
     if (!action) continue;
-    const onClick = () => {
+    const onClick = (event) => {
+      event?.preventDefault();
       state = action(state, root) ?? state;
       render();
     };
@@ -184,10 +220,11 @@ export function mountResearchExplainer(root, config) {
     disposers.push(() => button.removeEventListener("click", onClick));
   }
 
-  for (const group of root.querySelectorAll("[data-segment-group]")) {
+  for (const group of segmentGroups) {
     const name = group.dataset.segmentGroup;
     for (const button of group.querySelectorAll("button[data-segment]")) {
-      const onClick = () => {
+      const onClick = (event) => {
+        event?.preventDefault();
         state = config.segment?.(state, name, button.dataset.segment, root) ?? state;
         for (const sibling of group.querySelectorAll("button[data-segment]")) {
           sibling.classList.toggle("is-active", sibling === button);
