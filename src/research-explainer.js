@@ -158,6 +158,13 @@ export function mountResearchExplainer(root, config) {
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("could not acquire a 2D canvas context");
   let state = config.initialState;
+  // A browser blocks a real click on a disabled control. It does not
+  // block one marked aria-disabled, which is how a host shows a control
+  // as unavailable while keeping it focusable. The handlers check the
+  // control as it is when the event arrives, so a control disabled at
+  // mount and enabled later works with no remount.
+  const isDisabled = (el) =>
+    el.disabled === true || el.getAttribute?.("aria-disabled") === "true";
   const disposers = [];
   const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   const frames = [];
@@ -176,7 +183,11 @@ export function mountResearchExplainer(root, config) {
   for (const button of root.querySelectorAll("[data-action]")) {
     const action = config.actions?.[button.dataset.action];
     if (!action) continue;
-    const onClick = () => {
+    const onClick = (event) => {
+      if (isDisabled(button)) {
+        event?.preventDefault();
+        return;
+      }
       state = action(state, root) ?? state;
       render();
     };
@@ -187,7 +198,11 @@ export function mountResearchExplainer(root, config) {
   for (const group of root.querySelectorAll("[data-segment-group]")) {
     const name = group.dataset.segmentGroup;
     for (const button of group.querySelectorAll("button[data-segment]")) {
-      const onClick = () => {
+      const onClick = (event) => {
+        if (isDisabled(button)) {
+          event?.preventDefault();
+          return;
+        }
         state = config.segment?.(state, name, button.dataset.segment, root) ?? state;
         for (const sibling of group.querySelectorAll("button[data-segment]")) {
           sibling.classList.toggle("is-active", sibling === button);
@@ -210,6 +225,7 @@ export function mountResearchExplainer(root, config) {
       if (output) output.textContent = input.value;
     };
     const onInput = () => {
+      if (isDisabled(input)) return;
       state = config.range?.(state, name, Number(input.value), root) ?? state;
       sync();
       render();
