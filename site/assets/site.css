@@ -330,6 +330,12 @@ html.loom-unfold [data-u="front"] {
   -webkit-mask-image: radial-gradient(circle at var(--ux, 0) var(--uy, 0), #000 calc(var(--ur, 0rem) - var(--uw, 4rem)), transparent var(--ur, 0rem));
   mask-image: radial-gradient(circle at var(--ux, 0) var(--uy, 0), #000 calc(var(--ur, 0rem) - var(--uw, 4rem)), transparent var(--ur, 0rem));
 }
+/* Print shows every block, script or no script. The beforeprint listener
+   covers the live page. This covers a print started before the loom boots. */
+@media print {
+  html.loom-pending main#main { opacity: 1; }
+  html.loom-unfold [data-u] { opacity: 1; -webkit-mask-image: none; mask-image: none; }
+}
 
 /* Shared properties the module CSS (reading-weave.css, condense.css) reads.
    html:root[data-theme] outranks the modules' own light and dark defaults. */
