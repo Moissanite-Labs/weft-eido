@@ -153,8 +153,54 @@ export function fitCanvasToDisplaySize(canvas, options = {}) {
 
 /** Mount actions, segmented buttons and live values inside `root`. */
 export function mountResearchExplainer(root, config) {
-  const canvas = root.querySelector("[data-stage]");
-  if (!canvas) throw new Error("research explainer needs a [data-stage] canvas");
+  // Parts outside the wiring stay silent: a segment button with no
+  // group is dead, a second stage canvas stays blank, and two range
+  // inputs with one name fight over one output. Check the parts
+  // before registering anything.
+  const stages = [...root.querySelectorAll("[data-stage]")];
+  if (stages.length === 0) throw new Error("research explainer needs a [data-stage] canvas");
+  const segmentGroups = [...root.querySelectorAll("[data-segment-group]")].map((group) => ({
+    group,
+    name: group.dataset.segmentGroup,
+    buttons: [...group.querySelectorAll("button[data-segment]")],
+  }));
+  const rangeInputs = [...root.querySelectorAll("input[data-range]")];
+  const partGaps = [];
+  if (stages.length > 1) partGaps.push(`${stages.length} [data-stage] elements, needs exactly one`);
+  if (typeof stages[0].getContext !== "function") {
+    partGaps.push("[data-stage] is not a canvas");
+  }
+  const groupedButtons = new Map();
+  for (const { buttons } of segmentGroups) {
+    for (const button of buttons) groupedButtons.set(button, (groupedButtons.get(button) ?? 0) + 1);
+  }
+  for (const element of root.querySelectorAll("[data-segment]")) {
+    const homes = groupedButtons.get(element) ?? 0;
+    if (homes === 0) {
+      partGaps.push(`segment "${element.dataset.segment}" sits in no group`);
+    } else if (homes > 1) {
+      partGaps.push(`segment "${element.dataset.segment}" sits in ${homes} groups`);
+    }
+  }
+  const wiredRanges = new Set(rangeInputs);
+  for (const element of root.querySelectorAll("[data-range]")) {
+    if (!wiredRanges.has(element)) {
+      partGaps.push(`range "${element.dataset.range}" is not a range input`);
+    }
+  }
+  const seenRangeNames = new Set();
+  for (const input of rangeInputs) {
+    const name = input.dataset.range;
+    if (seenRangeNames.has(name)) {
+      const gap = `range "${name}" appears more than once`;
+      if (!partGaps.includes(gap)) partGaps.push(gap);
+    }
+    seenRangeNames.add(name);
+  }
+  if (partGaps.length > 0) {
+    throw new Error(`research explainer parts do not fit the wiring: ${partGaps.join(", ")}`);
+  }
+  const canvas = stages[0];
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("could not acquire a 2D canvas context");
   let state = config.initialState;
@@ -184,9 +230,8 @@ export function mountResearchExplainer(root, config) {
     disposers.push(() => button.removeEventListener("click", onClick));
   }
 
-  for (const group of root.querySelectorAll("[data-segment-group]")) {
-    const name = group.dataset.segmentGroup;
-    for (const button of group.querySelectorAll("button[data-segment]")) {
+  for (const { group, name, buttons } of segmentGroups) {
+    for (const button of buttons) {
       const onClick = () => {
         state = config.segment?.(state, name, button.dataset.segment, root) ?? state;
         for (const sibling of group.querySelectorAll("button[data-segment]")) {
@@ -200,7 +245,7 @@ export function mountResearchExplainer(root, config) {
     }
   }
 
-  for (const input of root.querySelectorAll("input[data-range]")) {
+  for (const input of rangeInputs) {
     const name = input.dataset.range;
     const output = root.querySelector(`[data-range-output="${name}"]`);
     const sync = () => {
