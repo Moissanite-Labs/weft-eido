@@ -173,9 +173,44 @@ export function mountResearchExplainer(root, config) {
     }
   };
 
-  for (const button of root.querySelectorAll("[data-action]")) {
-    const action = config.actions?.[button.dataset.action];
-    if (!action) continue;
+  const actionButtons = [...root.querySelectorAll("[data-action]")];
+  const segmentGroups = [...root.querySelectorAll("[data-segment-group]")].map((group) => ({
+    group,
+    name: group.dataset.segmentGroup,
+    buttons: [...group.querySelectorAll("button[data-segment]")],
+  }));
+  const rangeInputs = [...root.querySelectorAll("input[data-range]")];
+
+  // A control with no handler looks live and does nothing, or moves its
+  // own visuals while the state stays put. Name every gap at mount,
+  // before anything is registered. A root with no controls of a kind
+  // needs no handler for that kind.
+  const unwired = [];
+  for (const button of actionButtons) {
+    const name = button.dataset.action;
+    if (typeof config.actions?.[name] !== "function" && !unwired.includes(`action "${name}"`)) {
+      unwired.push(`action "${name}"`);
+    }
+  }
+  if (typeof config.segment !== "function") {
+    for (const { name, buttons } of segmentGroups) {
+      if (buttons.length > 0 && !unwired.includes(`segment group "${name}"`)) {
+        unwired.push(`segment group "${name}"`);
+      }
+    }
+  }
+  if (typeof config.range !== "function") {
+    for (const input of rangeInputs) {
+      const name = input.dataset.range;
+      if (!unwired.includes(`range "${name}"`)) unwired.push(`range "${name}"`);
+    }
+  }
+  if (unwired.length > 0) {
+    throw new Error(`research explainer controls have no function handler: ${unwired.join(", ")}`);
+  }
+
+  for (const button of actionButtons) {
+    const action = config.actions[button.dataset.action];
     const onClick = () => {
       state = action(state, root) ?? state;
       render();
@@ -184,9 +219,8 @@ export function mountResearchExplainer(root, config) {
     disposers.push(() => button.removeEventListener("click", onClick));
   }
 
-  for (const group of root.querySelectorAll("[data-segment-group]")) {
-    const name = group.dataset.segmentGroup;
-    for (const button of group.querySelectorAll("button[data-segment]")) {
+  for (const { group, name, buttons } of segmentGroups) {
+    for (const button of buttons) {
       const onClick = () => {
         state = config.segment?.(state, name, button.dataset.segment, root) ?? state;
         for (const sibling of group.querySelectorAll("button[data-segment]")) {
@@ -200,7 +234,7 @@ export function mountResearchExplainer(root, config) {
     }
   }
 
-  for (const input of root.querySelectorAll("input[data-range]")) {
+  for (const input of rangeInputs) {
     const name = input.dataset.range;
     const output = root.querySelector(`[data-range-output="${name}"]`);
     const sync = () => {
