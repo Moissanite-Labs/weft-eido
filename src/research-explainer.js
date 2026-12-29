@@ -155,6 +155,35 @@ export function fitCanvasToDisplaySize(canvas, options = {}) {
 export function mountResearchExplainer(root, config) {
   const canvas = root.querySelector("[data-stage]");
   if (!canvas) throw new Error("research explainer needs a [data-stage] canvas");
+  // A plain range input crashed the mount: Number("") is 0 for both
+  // bounds, so the first sync threw "min must be < max" and left the
+  // handlers registered before it live with no handle. Read bounds
+  // the way the browser does, and check them before registering
+  // anything.
+  const rangeBound = (raw, fallback) => {
+    const value = Number(raw);
+    return String(raw ?? "").trim() !== "" && Number.isFinite(value) ? value : fallback;
+  };
+  const rangeBounds = (input) => ({
+    min: rangeBound(input.min, 0),
+    max: rangeBound(input.max, 100),
+  });
+  const rangeInputs = [...root.querySelectorAll("input[data-range]")];
+  const rangeGaps = [];
+  for (const input of rangeInputs) {
+    const name = input.dataset.range;
+    if (input.type !== "range") {
+      rangeGaps.push(`range "${name}" is a ${input.type || "text"} input, needs type="range"`);
+      continue;
+    }
+    const { min, max } = rangeBounds(input);
+    if (!(min < max)) {
+      rangeGaps.push(`range "${name}" has min ${min} at or above max ${max}`);
+    }
+  }
+  if (rangeGaps.length > 0) {
+    throw new Error(`research explainer range inputs do not fit the wiring: ${rangeGaps.join(", ")}`);
+  }
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("could not acquire a 2D canvas context");
   let state = config.initialState;
@@ -200,12 +229,11 @@ export function mountResearchExplainer(root, config) {
     }
   }
 
-  for (const input of root.querySelectorAll("input[data-range]")) {
+  for (const input of rangeInputs) {
     const name = input.dataset.range;
     const output = root.querySelector(`[data-range-output="${name}"]`);
     const sync = () => {
-      const min = Number(input.min);
-      const max = Number(input.max);
+      const { min, max } = rangeBounds(input);
       input.style.setProperty("--progress", `${rangeProgress(input.value, min, max).toFixed(1)}%`);
       if (output) output.textContent = input.value;
     };
