@@ -151,19 +151,39 @@ export function fitCanvasToDisplaySize(canvas, options = {}) {
   return { width, height, ratio };
 }
 
+const mountedRoots = new WeakSet();
+
 /** Mount actions, segmented buttons and live values inside `root`. */
 export function mountResearchExplainer(root, config) {
+  if (mountedRoots.has(root)) {
+    throw new Error("research explainer is already mounted on this root; destroy the first handle before mounting again");
+  }
   const canvas = root.querySelector("[data-stage]");
   if (!canvas) throw new Error("research explainer needs a [data-stage] canvas");
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("could not acquire a 2D canvas context");
+  mountedRoots.add(root);
   let state = config.initialState;
   const disposers = [];
   const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   const frames = [];
+  let destroyed = false;
+  let resizeObserver;
+  let lastBox = null;
+
+  const destroy = () => {
+    if (destroyed) return;
+    destroyed = true;
+    for (const frame of frames) window.cancelAnimationFrame(frame);
+    for (const dispose of disposers) dispose();
+    resizeObserver?.disconnect();
+    mountedRoots.delete(root);
+  };
 
   const render = () => {
+    if (destroyed) return;
     const { width, height, ratio } = fitCanvasToDisplaySize(canvas, config.canvasOptions);
+    lastBox = { width, height };
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, width, height);
     config.render?.(ctx, state, { width, height, ratio });
@@ -173,80 +193,90 @@ export function mountResearchExplainer(root, config) {
     }
   };
 
-  for (const button of root.querySelectorAll("[data-action]")) {
-    const action = config.actions?.[button.dataset.action];
-    if (!action) continue;
-    const onClick = () => {
-      state = action(state, root) ?? state;
-      render();
-    };
-    button.addEventListener("click", onClick);
-    disposers.push(() => button.removeEventListener("click", onClick));
-  }
+  const renderOnResize = () => {
+    if (destroyed || !lastBox) return;
+    const maxPixelRatio = clamp(Number(config.canvasOptions?.maxPixelRatio ?? 2), 1, 4);
+    const ratio = clamp(window.devicePixelRatio || 1, 1, maxPixelRatio);
+    const width = Math.max(1, Math.floor(canvas.clientWidth * ratio));
+    const height = Math.max(1, Math.floor(canvas.clientHeight * ratio));
+    if (width === lastBox.width && height === lastBox.height) return;
+    render();
+  };
 
-  for (const group of root.querySelectorAll("[data-segment-group]")) {
-    const name = group.dataset.segmentGroup;
-    for (const button of group.querySelectorAll("button[data-segment]")) {
+  try {
+    for (const button of root.querySelectorAll("[data-action]")) {
+      const action = config.actions?.[button.dataset.action];
+      if (!action) continue;
       const onClick = () => {
-        state = config.segment?.(state, name, button.dataset.segment, root) ?? state;
-        for (const sibling of group.querySelectorAll("button[data-segment]")) {
-          sibling.classList.toggle("is-active", sibling === button);
-          sibling.setAttribute("aria-pressed", sibling === button ? "true" : "false");
-        }
+        state = action(state, root) ?? state;
         render();
       };
       button.addEventListener("click", onClick);
       disposers.push(() => button.removeEventListener("click", onClick));
     }
-  }
 
-  for (const input of root.querySelectorAll("input[data-range]")) {
-    const name = input.dataset.range;
-    const output = root.querySelector(`[data-range-output="${name}"]`);
-    const sync = () => {
-      const min = Number(input.min);
-      const max = Number(input.max);
-      input.style.setProperty("--progress", `${rangeProgress(input.value, min, max).toFixed(1)}%`);
-      if (output) output.textContent = input.value;
-    };
-    const onInput = () => {
-      state = config.range?.(state, name, Number(input.value), root) ?? state;
+    for (const group of root.querySelectorAll("[data-segment-group]")) {
+      const name = group.dataset.segmentGroup;
+      for (const button of group.querySelectorAll("button[data-segment]")) {
+        const onClick = () => {
+          state = config.segment?.(state, name, button.dataset.segment, root) ?? state;
+          for (const sibling of group.querySelectorAll("button[data-segment]")) {
+            sibling.classList.toggle("is-active", sibling === button);
+            sibling.setAttribute("aria-pressed", sibling === button ? "true" : "false");
+          }
+          render();
+        };
+        button.addEventListener("click", onClick);
+        disposers.push(() => button.removeEventListener("click", onClick));
+      }
+    }
+
+    for (const input of root.querySelectorAll("input[data-range]")) {
+      const name = input.dataset.range;
+      const output = root.querySelector(`[data-range-output="${name}"]`);
+      const sync = () => {
+        const min = Number(input.min);
+        const max = Number(input.max);
+        input.style.setProperty("--progress", `${rangeProgress(input.value, min, max).toFixed(1)}%`);
+        if (output) output.textContent = input.value;
+      };
+      const onInput = () => {
+        state = config.range?.(state, name, Number(input.value), root) ?? state;
+        sync();
+        render();
+      };
+      input.addEventListener("input", onInput);
       sync();
-      render();
-    };
-    input.addEventListener("input", onInput);
-    sync();
-    disposers.push(() => input.removeEventListener("input", onInput));
-  }
+      disposers.push(() => input.removeEventListener("input", onInput));
+    }
 
-  let resizeObserver;
-  if (typeof ResizeObserver === "function") {
-    resizeObserver = new ResizeObserver(() => render());
-    resizeObserver.observe(canvas);
-  } else {
-    window.addEventListener("resize", render);
-    disposers.push(() => window.removeEventListener("resize", render));
-  }
+    if (typeof ResizeObserver === "function") {
+      resizeObserver = new ResizeObserver(renderOnResize);
+      resizeObserver.observe(canvas);
+    } else {
+      window.addEventListener("resize", renderOnResize);
+      disposers.push(() => window.removeEventListener("resize", renderOnResize));
+    }
 
-  const start = () => {
-    if (reduced?.matches || !config.tick) return;
-    const tick = () => {
-      state = config.tick(state, root) ?? state;
-      render();
+    const start = () => {
+      if (reduced?.matches || !config.tick) return;
+      const tick = () => {
+        state = config.tick(state, root) ?? state;
+        render();
+        frames.push(window.requestAnimationFrame(tick));
+      };
       frames.push(window.requestAnimationFrame(tick));
     };
-    frames.push(window.requestAnimationFrame(tick));
-  };
-  start();
-  render();
+    start();
+    render();
+  } catch (error) {
+    destroy();
+    throw error;
+  }
 
   return {
     getState: () => state,
     render,
-    destroy() {
-      for (const frame of frames) window.cancelAnimationFrame(frame);
-      for (const dispose of disposers) dispose();
-      resizeObserver?.disconnect();
-    },
+    destroy,
   };
 }
