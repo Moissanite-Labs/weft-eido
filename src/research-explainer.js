@@ -151,12 +151,67 @@ export function fitCanvasToDisplaySize(canvas, options = {}) {
   return { width, height, ratio };
 }
 
+function decimalPlaces(text) {
+  const match = /^[+-]?(?:\d+(?:\.(\d*))?|\.(\d+))(?:[eE]([+-]?\d+))?$/.exec(
+    String(text ?? "").trim(),
+  );
+  if (!match) return 0;
+  const fraction = (match[1] ?? match[2] ?? "").length;
+  const exponent = Number(match[3] ?? 0);
+  return Math.min(100, Math.max(0, fraction - exponent));
+}
+
+function rangeStep(input) {
+  const raw = String(input.step ?? "").trim();
+  if (raw.toLowerCase() === "any") return { raw, any: true, step: null, decimals: 0 };
+  if (raw === "") {
+    return { raw, any: false, step: 1, decimals: decimalPlaces(input.min) };
+  }
+  const step = Number(raw);
+  return {
+    raw,
+    any: false,
+    step,
+    decimals: Math.max(decimalPlaces(raw), decimalPlaces(input.min)),
+  };
+}
+
 /** Mount actions, segmented buttons and live values inside `root`. */
 export function mountResearchExplainer(root, config) {
   const canvas = root.querySelector("[data-stage]");
   if (!canvas) throw new Error("research explainer needs a [data-stage] canvas");
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("could not acquire a 2D canvas context");
+  const rangeInputs = [...root.querySelectorAll("input[data-range]")];
+  const stepGaps = [];
+  for (const input of rangeInputs) {
+    const name = input.dataset.range;
+    const info = rangeStep(input);
+    if (!info.any && !(Number.isFinite(info.step) && info.step > 0)) {
+      stepGaps.push(`range "${name}" step "${info.raw}" is not a positive number or "any"`);
+      continue;
+    }
+    const minText = String(input.min ?? "").trim();
+    const maxText = String(input.max ?? "").trim();
+    const min = Number(minText);
+    const max = Number(maxText);
+    if (
+      !info.any &&
+      minText !== "" &&
+      maxText !== "" &&
+      Number.isFinite(min) &&
+      Number.isFinite(max) &&
+      max > min &&
+      info.step > max - min
+    ) {
+      stepGaps.push(
+        `range "${name}" step ${info.raw} is wider than the span from ${minText} to ${maxText}`,
+      );
+    }
+  }
+  if (stepGaps.length > 0) {
+    throw new Error(`research explainer range step check failed: ${stepGaps.join("; ")}`);
+  }
   let state = config.initialState;
   const disposers = [];
   const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
@@ -200,14 +255,21 @@ export function mountResearchExplainer(root, config) {
     }
   }
 
-  for (const input of root.querySelectorAll("input[data-range]")) {
+  for (const input of rangeInputs) {
     const name = input.dataset.range;
     const output = root.querySelector(`[data-range-output="${name}"]`);
+    const info = rangeStep(input);
     const sync = () => {
       const min = Number(input.min);
       const max = Number(input.max);
       input.style.setProperty("--progress", `${rangeProgress(input.value, min, max).toFixed(1)}%`);
-      if (output) output.textContent = input.value;
+      if (output) {
+        const value = Number(input.value);
+        output.textContent =
+          !info.any && String(input.value).trim() !== "" && Number.isFinite(value)
+            ? value.toFixed(info.decimals)
+            : input.value;
+      }
     };
     const onInput = () => {
       state = config.range?.(state, name, Number(input.value), root) ?? state;
