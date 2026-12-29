@@ -167,9 +167,14 @@ export function mountResearchExplainer(root, config) {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, width, height);
     config.render?.(ctx, state, { width, height, ratio });
-    for (const [name, value] of Object.entries(config.kpis?.(state) ?? {})) {
-      const target = root.querySelector(`[data-kpi="${name}"]`);
-      if (target) target.textContent = String(value);
+    const kpiValues = Object.entries(config.kpis?.(state) ?? {});
+    if (kpiValues.length > 0) {
+      const targets = root.querySelectorAll("[data-kpi]");
+      for (const [name, value] of kpiValues) {
+        for (const target of targets) {
+          if (target.dataset.kpi === name) target.textContent = String(value);
+        }
+      }
     }
   };
 
@@ -202,12 +207,14 @@ export function mountResearchExplainer(root, config) {
 
   for (const input of root.querySelectorAll("input[data-range]")) {
     const name = input.dataset.range;
-    const output = root.querySelector(`[data-range-output="${name}"]`);
+    const outputs = [...root.querySelectorAll("[data-range-output]")].filter(
+      (el) => el.dataset.rangeOutput === name,
+    );
     const sync = () => {
       const min = Number(input.min);
       const max = Number(input.max);
       input.style.setProperty("--progress", `${rangeProgress(input.value, min, max).toFixed(1)}%`);
-      if (output) output.textContent = input.value;
+      for (const output of outputs) output.textContent = input.value;
     };
     const onInput = () => {
       state = config.range?.(state, name, Number(input.value), root) ?? state;
