@@ -162,14 +162,50 @@ export function mountResearchExplainer(root, config) {
   const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   const frames = [];
 
+  // A readout with no match keeps its starting text and looks live.
+  // Compare the KPI names with the targets by dataset, so a name
+  // carrying a quote still matches, and name every gap.
+  const kpiReadouts = (forState) => {
+    const entries = Object.entries(config.kpis?.(forState) ?? {});
+    const targets = new Map();
+    for (const target of root.querySelectorAll("[data-kpi]")) {
+      if (!targets.has(target.dataset.kpi)) targets.set(target.dataset.kpi, target);
+    }
+    const gaps = [];
+    for (const [name] of entries) {
+      if (!targets.has(name)) gaps.push(`kpi "${name}" has no target`);
+    }
+    for (const name of targets.keys()) {
+      if (!entries.some(([entry]) => entry === name)) {
+        gaps.push(`kpi target "${name}" has no value`);
+      }
+    }
+    return { entries, targets, gaps };
+  };
+
+  const rangeInputs = [...root.querySelectorAll("input[data-range]")];
+  const mountGaps = kpiReadouts(state).gaps;
+  const rangeNames = new Set(rangeInputs.map((input) => input.dataset.range));
+  for (const output of root.querySelectorAll("[data-range-output]")) {
+    const name = output.dataset.rangeOutput;
+    const gap = `range output "${name}" has no input`;
+    if (!rangeNames.has(name) && !mountGaps.includes(gap)) mountGaps.push(gap);
+  }
+  if (mountGaps.length > 0) {
+    throw new Error(`research explainer readouts do not match: ${mountGaps.join(", ")}`);
+  }
+
   const render = () => {
+    const { entries, targets, gaps } = kpiReadouts(state);
+    if (gaps.length > 0) {
+      throw new Error(`research explainer readouts do not match: ${gaps.join(", ")}`);
+    }
     const { width, height, ratio } = fitCanvasToDisplaySize(canvas, config.canvasOptions);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, width, height);
     config.render?.(ctx, state, { width, height, ratio });
-    for (const [name, value] of Object.entries(config.kpis?.(state) ?? {})) {
-      const target = root.querySelector(`[data-kpi="${name}"]`);
-      if (target) target.textContent = String(value);
+    for (const [name, value] of entries) {
+      targets.get(name).textContent = String(value);
     }
   };
 
@@ -200,9 +236,10 @@ export function mountResearchExplainer(root, config) {
     }
   }
 
-  for (const input of root.querySelectorAll("input[data-range]")) {
+  for (const input of rangeInputs) {
     const name = input.dataset.range;
-    const output = root.querySelector(`[data-range-output="${name}"]`);
+    const output = [...root.querySelectorAll("[data-range-output]")]
+      .find((candidate) => candidate.dataset.rangeOutput === name);
     const sync = () => {
       const min = Number(input.min);
       const max = Number(input.max);
