@@ -159,6 +159,8 @@ export function mountResearchExplainer(root, config) {
   if (!ctx) throw new Error("could not acquire a 2D canvas context");
   let state = config.initialState;
   const disposers = [];
+  const wired = new Map();
+  let destroyed = false;
   const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   const frames = [];
 
@@ -173,51 +175,123 @@ export function mountResearchExplainer(root, config) {
     }
   };
 
-  for (const button of root.querySelectorAll("[data-action]")) {
-    const action = config.actions?.[button.dataset.action];
-    if (!action) continue;
-    const onClick = () => {
-      state = action(state, root) ?? state;
-      render();
-    };
-    button.addEventListener("click", onClick);
-    disposers.push(() => button.removeEventListener("click", onClick));
-  }
+  const unwire = (element) => {
+    wired.get(element)?.dispose();
+    wired.delete(element);
+  };
 
-  for (const group of root.querySelectorAll("[data-segment-group]")) {
-    const name = group.dataset.segmentGroup;
-    for (const button of group.querySelectorAll("button[data-segment]")) {
+  // Wire the controls on the page now. A control already wired under the
+  // same name keeps its one handler. A control that left the page, or whose
+  // name changed, is unwired. On refresh, a control wired for the first
+  // time feeds the state: a new range value goes through the range
+  // function, and a new segment button carrying the active mark goes
+  // through the segment function and becomes the one active button in its
+  // group. Existing controls are not fed again, so a refresh cannot undo
+  // a state change an action made. Range outputs are looked up when
+  // syncing, so an output added after mount still receives values.
+  const wireControls = (feedNew) => {
+    const seen = new Set();
+    const freshSegments = [];
+    const freshRanges = [];
+    const claim = (element, key, group) => {
+      seen.add(element);
+      const existing = wired.get(element);
+      if (existing && existing.key === key && existing.group === group) return false;
+      if (existing) unwire(element);
+      return true;
+    };
+
+    for (const button of root.querySelectorAll("[data-action]")) {
+      const action = config.actions?.[button.dataset.action];
+      if (!action) continue;
+      if (!claim(button, `action:${button.dataset.action}`)) continue;
       const onClick = () => {
+        state = action(state, root) ?? state;
+        render();
+      };
+      button.addEventListener("click", onClick);
+      wired.set(button, {
+        key: `action:${button.dataset.action}`,
+        dispose: () => button.removeEventListener("click", onClick),
+      });
+    }
+
+    for (const group of root.querySelectorAll("[data-segment-group]")) {
+      const name = group.dataset.segmentGroup;
+      for (const button of group.querySelectorAll("button[data-segment]")) {
+        const key = `segment:${name}:${button.dataset.segment}`;
+        if (!claim(button, key, group)) continue;
+        const onClick = () => {
+          state = config.segment?.(state, name, button.dataset.segment, root) ?? state;
+          for (const sibling of group.querySelectorAll("button[data-segment]")) {
+            sibling.classList.toggle("is-active", sibling === button);
+            sibling.setAttribute("aria-pressed", sibling === button ? "true" : "false");
+          }
+          render();
+        };
+        button.addEventListener("click", onClick);
+        wired.set(button, {
+          key,
+          group,
+          dispose: () => button.removeEventListener("click", onClick),
+        });
+        freshSegments.push({ group, name, button });
+      }
+    }
+
+    for (const input of root.querySelectorAll("input[data-range]")) {
+      const name = input.dataset.range;
+      const key = `range:${name}`;
+      if (!claim(input, key)) continue;
+      const sync = () => {
+        const min = Number(input.min);
+        const max = Number(input.max);
+        input.style.setProperty("--progress", `${rangeProgress(input.value, min, max).toFixed(1)}%`);
+        const output = root.querySelector(`[data-range-output="${name}"]`);
+        if (output) output.textContent = input.value;
+      };
+      const onInput = () => {
+        state = config.range?.(state, name, Number(input.value), root) ?? state;
+        sync();
+        render();
+      };
+      input.addEventListener("input", onInput);
+      wired.set(input, {
+        key,
+        sync,
+        dispose: () => input.removeEventListener("input", onInput),
+      });
+      freshRanges.push({ name, input });
+    }
+
+    for (const element of [...wired.keys()]) {
+      if (!seen.has(element)) unwire(element);
+    }
+
+    if (feedNew) {
+      for (const { group, name, button } of freshSegments) {
+        if (!button.classList?.contains("is-active")) continue;
         state = config.segment?.(state, name, button.dataset.segment, root) ?? state;
         for (const sibling of group.querySelectorAll("button[data-segment]")) {
           sibling.classList.toggle("is-active", sibling === button);
           sibling.setAttribute("aria-pressed", sibling === button ? "true" : "false");
         }
-        render();
-      };
-      button.addEventListener("click", onClick);
-      disposers.push(() => button.removeEventListener("click", onClick));
+      }
+      for (const { name, input } of freshRanges) {
+        state = config.range?.(state, name, Number(input.value), root) ?? state;
+      }
     }
-  }
 
-  for (const input of root.querySelectorAll("input[data-range]")) {
-    const name = input.dataset.range;
-    const output = root.querySelector(`[data-range-output="${name}"]`);
-    const sync = () => {
-      const min = Number(input.min);
-      const max = Number(input.max);
-      input.style.setProperty("--progress", `${rangeProgress(input.value, min, max).toFixed(1)}%`);
-      if (output) output.textContent = input.value;
-    };
-    const onInput = () => {
-      state = config.range?.(state, name, Number(input.value), root) ?? state;
-      sync();
-      render();
-    };
-    input.addEventListener("input", onInput);
-    sync();
-    disposers.push(() => input.removeEventListener("input", onInput));
-  }
+    for (const entry of wired.values()) entry.sync?.();
+  };
+
+  const refresh = () => {
+    if (destroyed) return;
+    wireControls(true);
+    render();
+  };
+
+  wireControls(false);
 
   let resizeObserver;
   if (typeof ResizeObserver === "function") {
@@ -243,8 +317,11 @@ export function mountResearchExplainer(root, config) {
   return {
     getState: () => state,
     render,
+    refresh,
     destroy() {
+      destroyed = true;
       for (const frame of frames) window.cancelAnimationFrame(frame);
+      for (const element of [...wired.keys()]) unwire(element);
       for (const dispose of disposers) dispose();
       resizeObserver?.disconnect();
     },
