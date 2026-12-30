@@ -153,16 +153,42 @@ export function fitCanvasToDisplaySize(canvas, options = {}) {
 
 /** Mount actions, segmented buttons and live values inside `root`. */
 export function mountResearchExplainer(root, config) {
-  const canvas = root.querySelector("[data-stage]");
+  let canvas = root.querySelector("[data-stage]");
   if (!canvas) throw new Error("research explainer needs a [data-stage] canvas");
-  const ctx = canvas.getContext("2d");
+  let ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("could not acquire a 2D canvas context");
   let state = config.initialState;
   const disposers = [];
   const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   const frames = [];
+  let resizeObserver;
+
+  // The stage is looked up on every render, the way KPI targets are. A host
+  // that swaps the canvas gets the new canvas drawn and watched. A missing
+  // stage, or a new stage with no 2D context, fails the render and draws
+  // nothing. The last good canvas is kept, so a working stage put back
+  // recovers on the next render.
+  const currentStage = () => {
+    const next = root.querySelector("[data-stage]");
+    if (!next) throw new Error("research explainer needs a [data-stage] canvas");
+    if (next === canvas) return;
+    const nextCtx = next.getContext("2d");
+    if (!nextCtx) throw new Error("could not acquire a 2D canvas context");
+    const previous = canvas;
+    canvas = next;
+    ctx = nextCtx;
+    if (resizeObserver) {
+      if (typeof resizeObserver.unobserve === "function") {
+        resizeObserver.unobserve(previous);
+      } else {
+        resizeObserver.disconnect();
+      }
+      resizeObserver.observe(canvas);
+    }
+  };
 
   const render = () => {
+    currentStage();
     const { width, height, ratio } = fitCanvasToDisplaySize(canvas, config.canvasOptions);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, width, height);
@@ -219,7 +245,6 @@ export function mountResearchExplainer(root, config) {
     disposers.push(() => input.removeEventListener("input", onInput));
   }
 
-  let resizeObserver;
   if (typeof ResizeObserver === "function") {
     resizeObserver = new ResizeObserver(() => render());
     resizeObserver.observe(canvas);
