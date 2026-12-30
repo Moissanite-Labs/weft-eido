@@ -144,11 +144,29 @@ export function toyCellMetrics(cell) {
 export function fitCanvasToDisplaySize(canvas, options = {}) {
   const maxPixelRatio = clamp(Number(options.maxPixelRatio ?? 2), 1, 4);
   const ratio = clamp(window.devicePixelRatio || 1, 1, maxPixelRatio);
+  // The client size was trusted. NaN and Infinity sizes were assigned
+  // to the canvas and returned, bad sizes coerced, and a canvas that
+  // capped the size still reported the requested size. The size is
+  // now checked by name, and the return reads the canvas back.
+  if (!canvas || typeof canvas !== "object") {
+    throw new TypeError("canvas must be an object");
+  }
+  for (const field of ["clientWidth", "clientHeight"]) {
+    if (!Number.isFinite(canvas[field]) || canvas[field] < 0) {
+      throw new TypeError(`canvas.${field} must be a finite number of at least 0`);
+    }
+  }
   const width = Math.max(1, Math.floor(canvas.clientWidth * ratio));
   const height = Math.max(1, Math.floor(canvas.clientHeight * ratio));
+  if (!Number.isFinite(width)) {
+    throw new RangeError("canvas.clientWidth is too large to fit at this pixel ratio");
+  }
+  if (!Number.isFinite(height)) {
+    throw new RangeError("canvas.clientHeight is too large to fit at this pixel ratio");
+  }
   if (canvas.width !== width) canvas.width = width;
   if (canvas.height !== height) canvas.height = height;
-  return { width, height, ratio };
+  return { width: canvas.width, height: canvas.height, ratio };
 }
 
 /** Mount actions, segmented buttons and live values inside `root`. */
