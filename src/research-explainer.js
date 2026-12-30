@@ -151,6 +151,19 @@ export function fitCanvasToDisplaySize(canvas, options = {}) {
   return { width, height, ratio };
 }
 
+// An action name comes from page markup. A plain lookup follows the
+// prototype chain, so a button named "toString" or "constructor" wires
+// a built-in member the host never defined, and the click runs it with
+// the host state. The lookup walks the host chain and stops before
+// Object.prototype. A name found only there counts as missing. An
+// action the host defines, own or inherited, still runs.
+function lookupAction(actions, name) {
+  for (let level = actions; level && level !== Object.prototype; level = Object.getPrototypeOf(level)) {
+    if (Object.hasOwn(level, name)) return level[name];
+  }
+  return undefined;
+}
+
 /** Mount actions, segmented buttons and live values inside `root`. */
 export function mountResearchExplainer(root, config) {
   const canvas = root.querySelector("[data-stage]");
@@ -174,7 +187,7 @@ export function mountResearchExplainer(root, config) {
   };
 
   for (const button of root.querySelectorAll("[data-action]")) {
-    const action = config.actions?.[button.dataset.action];
+    const action = lookupAction(config.actions, button.dataset.action);
     if (!action) continue;
     const onClick = () => {
       state = action(state, root) ?? state;
