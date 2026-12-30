@@ -15,9 +15,41 @@ export function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
 
+// The seed and the toy-cell options were trusted. Seeds 1, 1.9, "1",
+// true, and 4294967297 all produced one stream, and every unreadable
+// seed landed on the zero fallback with no signal. A mistyped option
+// key was dropped, a string radius coerced, and size had no upper
+// bound, so one call could ask for billions of entries. The seed is
+// now checked by name, options must be plain objects with known keys,
+// and size is capped. Seed 0 keeps the fallback constant.
+function checkOptions(name, options, knownKeys) {
+  const opts = options ?? {};
+  if (typeof opts !== "object" || Array.isArray(opts)) {
+    throw new TypeError(`${name}: options must be a plain object`);
+  }
+  const proto = Object.getPrototypeOf(opts);
+  if (proto !== Object.prototype && proto !== null) {
+    throw new TypeError(`${name}: options must be a plain object`);
+  }
+  const unknown = Object.keys(opts).filter((key) => !knownKeys.includes(key));
+  if (unknown.length > 0) {
+    throw new TypeError(
+      `${name}: unknown option${unknown.length > 1 ? "s" : ""} ${unknown.join(", ")}; known options are ${knownKeys.join(", ")}`,
+    );
+  }
+  return opts;
+}
+
+function checkSeed(seed) {
+  if (!Number.isInteger(seed) || seed < 0 || seed > 4294967295) {
+    throw new RangeError("seed must be an integer between 0 and 4294967295");
+  }
+  return seed;
+}
+
 /** A small deterministic PRNG. Returns values in [0, 1). */
 export function seededRandom(seed) {
-  let state = Number(seed) >>> 0;
+  let state = checkSeed(seed);
   if (state === 0) state = 0x9e3779b9;
   return function random() {
     state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
@@ -74,8 +106,13 @@ export function coreDrift(before, after, coreRows) {
  * Rows before `coreRows` follow one scale, plastic rows follow a tenth of it.
  */
 export function makeToyCell(seed = 20261112, options = {}) {
-  const { size = 8, coreRows = 2 } = options;
-  if (!Number.isInteger(size) || size < 4) throw new RangeError("size must be an integer >= 4");
+  checkSeed(seed);
+  const opts = checkOptions("makeToyCell", options, ["size", "coreRows"]);
+  const size = opts.size ?? 8;
+  const coreRows = opts.coreRows ?? 2;
+  if (!Number.isInteger(size) || size < 4 || size > 1024) {
+    throw new RangeError("size must be an integer between 4 and 1024");
+  }
   if (!Number.isInteger(coreRows) || coreRows < 1 || coreRows >= size) {
     throw new RangeError("coreRows must be an integer in [1, size - 1]");
   }
@@ -88,7 +125,7 @@ export function makeToyCell(seed = 20261112, options = {}) {
     matrix.push(row);
   }
   return Object.freeze({
-    seed: Number(seed) >>> 0,
+    seed,
     size,
     coreRows,
     matrix: Object.freeze(matrix.map((row) => Object.freeze(row))),
@@ -101,8 +138,17 @@ export function makeToyCell(seed = 20261112, options = {}) {
 
 /** One deterministic A/B perturbation. The core rows stay untouched by construction. */
 export function stepToyCell(cell, options = {}) {
-  const radius = clamp(Number(options.radius ?? 1.2), 0.05, 3);
-  const novelty = clamp(Number(options.novelty ?? 0.35), 0, 1);
+  const opts = checkOptions("stepToyCell", options, ["radius", "novelty"]);
+  const radiusInput = opts.radius ?? 1.2;
+  if (!Number.isFinite(radiusInput)) {
+    throw new TypeError("stepToyCell: radius must be a finite number");
+  }
+  const noveltyInput = opts.novelty ?? 0.35;
+  if (!Number.isFinite(noveltyInput)) {
+    throw new TypeError("stepToyCell: novelty must be a finite number");
+  }
+  const radius = clamp(radiusInput, 0.05, 3);
+  const novelty = clamp(noveltyInput, 0, 1);
   const after = copyMatrix(cell.matrix);
   const marker = (cell.seed ^ Math.imul(cell.accepted + 1, 2654435761) ^ Math.imul(cell.rejected + 1, 1597334677)) >>> 0;
   const random = seededRandom(marker);
