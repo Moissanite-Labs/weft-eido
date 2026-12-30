@@ -140,10 +140,39 @@ export function toyCellMetrics(cell) {
   };
 }
 
+// The pixel ratio cap used to reach clamp(Number(...)) unchecked, inside
+// the first render. A NaN or non-numeric cap threw "value must be finite"
+// from the clamp, naming no option, after the mount had already wired
+// every handler and booked the tick loop, with no handle to tear it down.
+// The check names the option and runs before any wiring. Null and
+// undefined count as absent and take the default cap of 2. A finite cap
+// still clamps to the range 1 to 4.
+function checkMaxPixelRatio(options) {
+  const value = options?.maxPixelRatio;
+  if (value === null || value === undefined) return 2;
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    let shown;
+    try {
+      shown = typeof value === "string" ? JSON.stringify(value) : String(value);
+    } catch {
+      shown = typeof value;
+    }
+    throw new TypeError(
+      `research explainer canvasOptions.maxPixelRatio must be a finite number, got ${shown}`,
+    );
+  }
+  return clamp(value, 1, 4);
+}
+
 /** Fit a canvas to its CSS size and device pixel ratio. Returns the drawing size. */
-export function fitCanvasToDisplaySize(canvas, options = {}) {
-  const maxPixelRatio = clamp(Number(options.maxPixelRatio ?? 2), 1, 4);
-  const ratio = clamp(window.devicePixelRatio || 1, 1, maxPixelRatio);
+export function fitCanvasToDisplaySize(canvas, options) {
+  const maxPixelRatio = checkMaxPixelRatio(options);
+  const deviceRatio = window.devicePixelRatio;
+  const ratio = clamp(
+    Number.isFinite(deviceRatio) && deviceRatio > 0 ? deviceRatio : 1,
+    1,
+    maxPixelRatio,
+  );
   const width = Math.max(1, Math.floor(canvas.clientWidth * ratio));
   const height = Math.max(1, Math.floor(canvas.clientHeight * ratio));
   if (canvas.width !== width) canvas.width = width;
@@ -157,13 +186,17 @@ export function mountResearchExplainer(root, config) {
   if (!canvas) throw new Error("research explainer needs a [data-stage] canvas");
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("could not acquire a 2D canvas context");
+  // Checked and captured before anything is wired. Rendering from the
+  // captured cap means a host mutating its options object after mount
+  // cannot strand the readout behind an advanced state.
+  const canvasOptions = { maxPixelRatio: checkMaxPixelRatio(config.canvasOptions) };
   let state = config.initialState;
   const disposers = [];
   const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   const frames = [];
 
   const render = () => {
-    const { width, height, ratio } = fitCanvasToDisplaySize(canvas, config.canvasOptions);
+    const { width, height, ratio } = fitCanvasToDisplaySize(canvas, canvasOptions);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, width, height);
     config.render?.(ctx, state, { width, height, ratio });
