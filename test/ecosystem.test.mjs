@@ -43,7 +43,7 @@ test("the record derives from the places, not a parallel list", () => {
 test("site styles obey the causal bans", () => {
   for (const [name, css] of [["site.css", siteCss], ["ecosystem.css", ecoCss]]) {
     assert.doesNotMatch(css, /\d(?:\.\d+)?px/, `${name} uses absolute units`);
-    assert.doesNotMatch(css, /@media/, `${name} uses a breakpoint`);
+    assert.doesNotMatch(css, /@media[^{]*\((?:min-|max-)?width\b/, `${name} uses a breakpoint`);
     assert.doesNotMatch(css, /position:\s*(fixed|absolute|sticky)/, `${name} uses fixed geometry`);
   }
   assert.match(ecoCss, /aspect-ratio:\s*var\(--ar-w\)/, "field aspect comes from the projection");
@@ -52,7 +52,7 @@ test("site styles obey the causal bans", () => {
 });
 
 test("state channels are named and bounded", () => {
-  for (const needle of ["TENSION_REST", "TENSION_JERK", "JERK_MAX", "SCROLL_MAX"]) {
+  for (const needle of ["TENSION_REST", "TENSION_JERK", "RATIO_MIN", "RATIO_MAX"]) {
     assert.match(js, new RegExp(needle), `${needle} bound is present`);
   }
   assert.match(js, /mixAestheticPresets\(PRESETS/, "style derives from barycentric weights");

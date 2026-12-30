@@ -31,8 +31,10 @@ const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const clamp01 = (v) => clamp(v, 0, 1);
 const smooth = (u) => { const x = clamp01(u); return x * x * (3 - 2 * x); };
 
-/* Inspectable bounds. Every state entry is clamped into [MIN, MAX]. */
-export const BOUNDS = Object.freeze({ MIN: 0, MAX: 1, JERK_MAX: 0.09, SCROLL_MAX: 2.4, TENSION_REST: 0.55, TENSION_JERK: 0.45 });
+/* Inspectable bounds. Rest, scroll, jerk, and tension clamp into
+   [MIN, MAX]. The ratio clamps into [RATIO_MIN, RATIO_MAX]. */
+export const BOUNDS = Object.freeze({ MIN: 0, MAX: 1, RATIO_MIN: 1, RATIO_MAX: 2, TENSION_REST: 0.55, TENSION_JERK: 0.45 });
+const clampState = (v) => clamp(v, BOUNDS.MIN, BOUNDS.MAX);
 
 const PRESETS = {
   calm: { rounding: 0.85, density: 0.3, hue: 0.5444, contrast: 0.05 },
@@ -69,7 +71,7 @@ let flowOn = !reduced();
 function mixed() {
   return mixAestheticPresets(PRESETS, Object.fromEntries(PRESET_NAMES.map((n, i) => [n, S.w[i]])));
 }
-const tension = () => clamp01(BOUNDS.TENSION_REST * S.rest + BOUNDS.TENSION_JERK * S.jerk);
+const tension = () => clampState(BOUNDS.TENSION_REST * S.rest + BOUNDS.TENSION_JERK * S.jerk);
 
 const written = {};
 /** A variable on the root restyles the whole document, so write it only when it changed, at the precision printed below. */
@@ -107,7 +109,7 @@ function paintState() {
     `w [${S.w.map((x) => x.toFixed(2)).join(", ")}]  Σ ${S.w.reduce((a, b) => a + b, 0).toFixed(2)}\n` +
     `hue ${(v.hue * 360).toFixed(0)}°  rounding ${v.rounding.toFixed(2)}  density ${v.density.toFixed(2)}  contrast ${v.contrast.toFixed(2)}\n` +
     `rest ${S.rest.toFixed(2)}  scroll ${S.scroll.toFixed(2)}  jerk ${S.jerk.toFixed(2)}  tension ${tension().toFixed(2)}  flow ${flowOn ? "on" : "off"}\n` +
-    `every entry in [0, 1]`);
+    `rest, scroll, jerk, and tension in [${BOUNDS.MIN}, ${BOUNDS.MAX}]; ratio in [${BOUNDS.RATIO_MIN}, ${BOUNDS.RATIO_MAX}]`);
 }
 
 /* ---------- 1. The medium, written out ---------- */
@@ -133,7 +135,7 @@ function initSuperposition() {
   let T = 0;       // time in base cycles
   let delta = 0;   // phase drift, accumulated from detuning
   const setRatio = (r, fromPointer = false) => {
-    S.ratio = clamp(r, 1, 2);
+    S.ratio = clamp(r, BOUNDS.RATIO_MIN, BOUNDS.RATIO_MAX);
     input.value = S.ratio.toFixed(3);
     if (out) out.textContent = S.ratio.toFixed(3);
     if (fromPointer) handle.invalidate();
@@ -473,7 +475,7 @@ function boot() {
   const paintFlow = () => { if (flowBtn) { flowBtn.setAttribute("aria-pressed", flowOn ? "true" : "false"); flowBtn.textContent = flowOn ? "Flow: on" : "Flow: off"; } };
   paintFlow();
   flowBtn?.addEventListener("click", () => { flowOn = !flowOn && !reduced(); paintFlow(); paintState(); });
-  setupReadingWeave({ onChange: (score) => { S.rest = clamp01(score); } });
+  setupReadingWeave({ onChange: (score) => { S.rest = clampState(score); } });
   applyVars();
   paintState();
   paintMedium();
@@ -481,8 +483,8 @@ function boot() {
   let lastPaint = 0;
   onFrame((now) => {
     const s = somatic();
-    S.jerk = clamp01(s.jerk);
-    S.scroll = clamp01(s.scroll);
+    S.jerk = clampState(s.jerk);
+    S.scroll = clampState(s.scroll);
     if (now - lastPaint > 160) { lastPaint = now; applyVars(); paintState(); paintMedium(); }
   });
 }
