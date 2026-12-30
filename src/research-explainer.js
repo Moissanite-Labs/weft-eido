@@ -44,29 +44,67 @@ function copyMatrix(matrix) {
   return matrix.map((row) => row.slice());
 }
 
-export function matrixDisplacement(before, after) {
-  if (before.length !== after.length) throw new RangeError("matrices must have the same row count");
-  let sum = 0;
-  for (let i = 0; i < before.length; i += 1) {
-    if (before[i].length !== after[i].length) throw new RangeError("matrices must have the same column count");
-    for (let j = 0; j < before[i].length; j += 1) {
-      const d = after[i][j] - before[i][j];
-      sum += d * d;
+// The two matrix norms trusted their inputs. coreDrift truncated and
+// clamped coreRows in silence, so a fractional or negative count read
+// 0 for a core that had moved, printed as 0.000000. It checked no
+// shape, so a wider after row had cells ignored and a narrower one
+// read NaN. Both norms coerced string entries and squared each
+// difference, so a large finite difference overflowed to Infinity.
+// Shape, entries, and coreRows are now checked by name, and the norm
+// accumulates with Math.hypot.
+function checkMatrices(name, before, after) {
+  for (const [label, matrix] of [
+    ["before", before],
+    ["after", after],
+  ]) {
+    if (!Array.isArray(matrix)) {
+      throw new TypeError(`${name}: ${label} must be an array of array rows`);
+    }
+    for (let i = 0; i < matrix.length; i += 1) {
+      if (!Array.isArray(matrix[i])) {
+        throw new TypeError(`${name}: ${label}[${i}] must be an array row`);
+      }
+      for (let j = 0; j < matrix[i].length; j += 1) {
+        const value = matrix[i][j];
+        if (typeof value !== "number" || !Number.isFinite(value)) {
+          throw new TypeError(`${name}: ${label}[${i}][${j}] must be a finite number`);
+        }
+      }
     }
   }
-  return Math.sqrt(sum);
+  if (before.length !== after.length) {
+    throw new RangeError(`${name}: matrices must have the same row count`);
+  }
+  for (let i = 0; i < before.length; i += 1) {
+    if (before[i].length !== after[i].length) {
+      throw new RangeError(`${name}: matrices must have the same column count in row ${i}`);
+    }
+  }
+}
+
+function matrixNorm(before, after, rows) {
+  let norm = 0;
+  for (let i = 0; i < rows; i += 1) {
+    for (let j = 0; j < before[i].length; j += 1) {
+      norm = Math.hypot(norm, after[i][j] - before[i][j]);
+    }
+  }
+  return norm;
+}
+
+export function matrixDisplacement(before, after) {
+  checkMatrices("matrixDisplacement", before, after);
+  return matrixNorm(before, after, before.length);
 }
 
 export function coreDrift(before, after, coreRows) {
-  const rows = clamp(Math.trunc(coreRows), 0, before.length);
-  let sum = 0;
-  for (let i = 0; i < rows; i += 1) {
-    for (let j = 0; j < before[i].length; j += 1) {
-      const d = after[i][j] - before[i][j];
-      sum += d * d;
-    }
+  checkMatrices("coreDrift", before, after);
+  if (!Number.isInteger(coreRows) || coreRows < 0 || coreRows > before.length) {
+    throw new RangeError(
+      `coreDrift: coreRows must be an integer between 0 and ${before.length}`,
+    );
   }
-  return Math.sqrt(sum);
+  return matrixNorm(before, after, coreRows);
 }
 
 /**
