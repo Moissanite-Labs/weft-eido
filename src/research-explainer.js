@@ -209,9 +209,22 @@ export function mountResearchExplainer(root, config) {
       input.style.setProperty("--progress", `${rangeProgress(input.value, min, max).toFixed(1)}%`);
       if (output) output.textContent = input.value;
     };
+    // The browser moves the thumb before the input event fires. If the host
+    // range function throws, the state, drawing, and readout stay at the old
+    // value, so the thumb goes back to the last value that landed and the
+    // output and progress fill sync to it. The error still reaches the
+    // caller. The last landed value moves only after a call that succeeds.
+    let landed = input.value;
     const onInput = () => {
-      state = config.range?.(state, name, Number(input.value), root) ?? state;
+      try {
+        state = config.range?.(state, name, Number(input.value), root) ?? state;
+      } catch (error) {
+        input.value = landed;
+        sync();
+        throw error;
+      }
       sync();
+      landed = input.value;
       render();
     };
     input.addEventListener("input", onInput);
