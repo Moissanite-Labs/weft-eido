@@ -151,13 +151,26 @@ export function fitCanvasToDisplaySize(canvas, options = {}) {
   return { width, height, ratio };
 }
 
+// Every callback in this module is synchronous. A promise returned from
+// one used to become the state itself, or be dropped, and the readout
+// read undefined from then on. The check names the callback and fails at
+// the call, before the state, the visuals, or the readout move. The
+// rejection is swallowed: the error thrown here already reports the
+// mistake, and an unhandled rejection would report it a second time.
+function checkSynchronous(name, value) {
+  if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
+  if (typeof value.then !== "function") return value;
+  Promise.resolve(value).catch(() => {});
+  throw new TypeError(`research explainer ${name} must not be a promise; callbacks are synchronous`);
+}
+
 /** Mount actions, segmented buttons and live values inside `root`. */
 export function mountResearchExplainer(root, config) {
   const canvas = root.querySelector("[data-stage]");
   if (!canvas) throw new Error("research explainer needs a [data-stage] canvas");
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("could not acquire a 2D canvas context");
-  let state = config.initialState;
+  let state = checkSynchronous("initialState", config.initialState);
   const disposers = [];
   const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   const frames = [];
@@ -166,8 +179,9 @@ export function mountResearchExplainer(root, config) {
     const { width, height, ratio } = fitCanvasToDisplaySize(canvas, config.canvasOptions);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, width, height);
-    config.render?.(ctx, state, { width, height, ratio });
-    for (const [name, value] of Object.entries(config.kpis?.(state) ?? {})) {
+    checkSynchronous("render", config.render?.(ctx, state, { width, height, ratio }));
+    const readouts = checkSynchronous("kpis", config.kpis?.(state));
+    for (const [name, value] of Object.entries(readouts ?? {})) {
       const target = root.querySelector(`[data-kpi="${name}"]`);
       if (target) target.textContent = String(value);
     }
@@ -177,7 +191,8 @@ export function mountResearchExplainer(root, config) {
     const action = config.actions?.[button.dataset.action];
     if (!action) continue;
     const onClick = () => {
-      state = action(state, root) ?? state;
+      const next = checkSynchronous(`action "${button.dataset.action}"`, action(state, root));
+      state = next ?? state;
       render();
     };
     button.addEventListener("click", onClick);
@@ -188,7 +203,8 @@ export function mountResearchExplainer(root, config) {
     const name = group.dataset.segmentGroup;
     for (const button of group.querySelectorAll("button[data-segment]")) {
       const onClick = () => {
-        state = config.segment?.(state, name, button.dataset.segment, root) ?? state;
+        const next = checkSynchronous("segment", config.segment?.(state, name, button.dataset.segment, root));
+        state = next ?? state;
         for (const sibling of group.querySelectorAll("button[data-segment]")) {
           sibling.classList.toggle("is-active", sibling === button);
           sibling.setAttribute("aria-pressed", sibling === button ? "true" : "false");
@@ -209,9 +225,24 @@ export function mountResearchExplainer(root, config) {
       input.style.setProperty("--progress", `${rangeProgress(input.value, min, max).toFixed(1)}%`);
       if (output) output.textContent = input.value;
     };
+    // The browser moves the thumb before the input event fires. A range
+    // function that returns a promise fails the check above, so the thumb
+    // goes back to the last value that landed and the output and progress
+    // fill sync to it. The last landed value moves only after a call that
+    // passes the check.
+    let landed = input.value;
     const onInput = () => {
-      state = config.range?.(state, name, Number(input.value), root) ?? state;
+      let next;
+      try {
+        next = checkSynchronous("range", config.range?.(state, name, Number(input.value), root));
+      } catch (error) {
+        input.value = landed;
+        sync();
+        throw error;
+      }
+      state = next ?? state;
       sync();
+      landed = input.value;
       render();
     };
     input.addEventListener("input", onInput);
@@ -231,7 +262,8 @@ export function mountResearchExplainer(root, config) {
   const start = () => {
     if (reduced?.matches || !config.tick) return;
     const tick = () => {
-      state = config.tick(state, root) ?? state;
+      const next = checkSynchronous("tick", config.tick(state, root));
+      state = next ?? state;
       render();
       frames.push(window.requestAnimationFrame(tick));
     };
