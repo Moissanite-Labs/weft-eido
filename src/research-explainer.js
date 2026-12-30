@@ -151,8 +151,59 @@ export function fitCanvasToDisplaySize(canvas, options = {}) {
   return { width, height, ratio };
 }
 
+function isPlainObject(value) {
+  if (value === null || typeof value !== "object") return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+function shapeName(value) {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "an array";
+  return `a ${typeof value}`;
+}
+
+/**
+ * Check the config shape before anything is wired. A callback that is not a
+ * function, or an `actions` value that is not a map, otherwise mounts clean
+ * and fails on first use, or leaves a readout stale with no error. Null and
+ * undefined count as absent. The state itself is not checked: a number or
+ * string state is a host choice that works today.
+ */
+function checkExplainerConfig(config) {
+  const gaps = [];
+  if (!isPlainObject(config)) {
+    throw new TypeError(
+      `research explainer config must be a plain object, got ${shapeName(config)}`,
+    );
+  }
+  for (const key of ["actions", "canvasOptions"]) {
+    const value = config[key];
+    if (value !== null && value !== undefined && !isPlainObject(value)) {
+      gaps.push(`${key} must be a plain object, got ${shapeName(value)}`);
+    }
+  }
+  if (isPlainObject(config.actions)) {
+    for (const [name, action] of Object.entries(config.actions)) {
+      if (typeof action !== "function") {
+        gaps.push(`actions.${name} must be a function, got ${shapeName(action)}`);
+      }
+    }
+  }
+  for (const key of ["segment", "range", "kpis", "render", "tick"]) {
+    const value = config[key];
+    if (value !== null && value !== undefined && typeof value !== "function") {
+      gaps.push(`${key} must be a function, got ${shapeName(value)}`);
+    }
+  }
+  if (gaps.length > 0) {
+    throw new TypeError(`research explainer config: ${gaps.join("; ")}`);
+  }
+}
+
 /** Mount actions, segmented buttons and live values inside `root`. */
 export function mountResearchExplainer(root, config) {
+  checkExplainerConfig(config);
   const canvas = root.querySelector("[data-stage]");
   if (!canvas) throw new Error("research explainer needs a [data-stage] canvas");
   const ctx = canvas.getContext("2d");
@@ -163,11 +214,24 @@ export function mountResearchExplainer(root, config) {
   const frames = [];
 
   const render = () => {
-    const { width, height, ratio } = fitCanvasToDisplaySize(canvas, config.canvasOptions);
+    const { width, height, ratio } = fitCanvasToDisplaySize(
+      canvas,
+      config.canvasOptions ?? undefined,
+    );
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, width, height);
     config.render?.(ctx, state, { width, height, ratio });
-    for (const [name, value] of Object.entries(config.kpis?.(state) ?? {})) {
+    // A string or array return would otherwise be read as entries named by
+    // index, and a number would write nothing. Both leave the named
+    // readouts stale with no error, so the shape is checked before any
+    // target is written.
+    const kpiValues = config.kpis?.(state);
+    if (kpiValues !== null && kpiValues !== undefined && !isPlainObject(kpiValues)) {
+      throw new TypeError(
+        `research explainer kpis must return a plain object, null, or undefined, got ${shapeName(kpiValues)}`,
+      );
+    }
+    for (const [name, value] of Object.entries(kpiValues ?? {})) {
       const target = root.querySelector(`[data-kpi="${name}"]`);
       if (target) target.textContent = String(value);
     }
