@@ -174,8 +174,51 @@ export function makeToyCell(seed = 20261112, options = {}) {
   });
 }
 
+// The cell shape was trusted. coreRows 0 let the core move, a NaN
+// entry was accepted with a NaN displacement, and bad fields coerced
+// or threw property errors naming no field. The shape makeToyCell
+// builds is now checked by name before a step or a metrics read.
+function checkToyCell(cell) {
+  if (!cell || typeof cell !== "object" || Array.isArray(cell)) {
+    throw new TypeError("cell must be an object");
+  }
+  if (!Number.isInteger(cell.seed) || cell.seed < 0 || cell.seed > 4294967295) {
+    throw new TypeError("cell.seed must be an integer between 0 and 4294967295");
+  }
+  if (!Number.isInteger(cell.size) || cell.size < 4) {
+    throw new TypeError("cell.size must be an integer of at least 4");
+  }
+  if (!Number.isInteger(cell.coreRows) || cell.coreRows < 1 || cell.coreRows >= cell.size) {
+    throw new TypeError("cell.coreRows must be an integer between 1 and cell.size - 1");
+  }
+  for (const field of ["accepted", "rejected"]) {
+    if (!Number.isInteger(cell[field]) || cell[field] < 0) {
+      throw new TypeError(`cell.${field} must be an integer of at least 0`);
+    }
+  }
+  if (!Number.isFinite(cell.displacement) || cell.displacement < 0) {
+    throw new TypeError("cell.displacement must be a finite number of at least 0");
+  }
+  if (!Array.isArray(cell.matrix) || cell.matrix.length !== cell.size) {
+    throw new TypeError("cell.matrix must be an array of cell.size rows");
+  }
+  for (let i = 0; i < cell.size; i += 1) {
+    const row = cell.matrix[i];
+    if (!Array.isArray(row) || row.length !== cell.size) {
+      throw new TypeError(`cell.matrix[${i}] must be an array of cell.size entries`);
+    }
+    for (let j = 0; j < cell.size; j += 1) {
+      if (!Number.isFinite(row[j])) {
+        throw new TypeError(`cell.matrix[${i}][${j}] must be a finite number`);
+      }
+    }
+  }
+  return cell;
+}
+
 /** One deterministic A/B perturbation. The core rows stay untouched by construction. */
 export function stepToyCell(cell, options = {}) {
+  checkToyCell(cell);
   const radius = clamp(Number(options.radius ?? 1.2), 0.05, 3);
   const novelty = clamp(Number(options.novelty ?? 0.35), 0, 1);
   const after = copyMatrix(cell.matrix);
@@ -206,6 +249,7 @@ export function stepToyCell(cell, options = {}) {
 }
 
 export function toyCellMetrics(cell) {
+  checkToyCell(cell);
   return {
     displacement: cell.displacement,
     coreRows: cell.coreRows,
