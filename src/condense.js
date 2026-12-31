@@ -322,10 +322,68 @@ export async function loadCondensed(source, { optional = true } = {}) {
  * - `scroller` [window]: the scrolling element, if the page does not scroll the window.
  * - `noun` ["paper"]: what the panel calls the page ("this paper notices how you read it").
  */
-export function setupCondense(data, reading, options = {}) {
+const CONDENSE_OPTION_KEYS = new Set([
+  "root", "article", "sections", "heading", "sectionId", "panel",
+  "storage", "eli5", "params", "header", "scroller", "noun",
+]);
+
+// A wrong option shape fails at the setup call, naming the option, instead of
+// mounting with a wrong value or failing later inside the page work.
+function checkCondenseOptions(options) {
+  if (options === undefined) return {};
+  const proto = options !== null && typeof options === "object" ? Object.getPrototypeOf(options) : undefined;
+  if (proto !== Object.prototype && proto !== null) {
+    throw new TypeError("options must be a plain object");
+  }
+  for (const key of Object.keys(options)) {
+    if (!CONDENSE_OPTION_KEYS.has(key)) throw new TypeError(`unknown option: ${key}`);
+  }
+  const o = options;
+  if (o.eli5 !== undefined && typeof o.eli5 !== "boolean") {
+    throw new TypeError("eli5 must be a boolean");
+  }
+  if (o.params !== undefined && typeof o.params !== "boolean" && !(o.params instanceof URLSearchParams)) {
+    throw new TypeError("params must be a boolean or a URLSearchParams");
+  }
+  if (o.storage !== undefined && o.storage !== false &&
+      (typeof o.storage !== "string" || !o.storage.trim())) {
+    throw new TypeError("storage must be false or a non-empty string");
+  }
+  if (o.noun !== undefined && (typeof o.noun !== "string" || !o.noun.trim())) {
+    throw new TypeError("noun must be a non-empty string");
+  }
+  if (o.sectionId !== undefined && typeof o.sectionId !== "function") {
+    throw new TypeError("sectionId must be a function");
+  }
+  for (const key of ["article", "header"]) {
+    if (o[key] !== undefined && typeof o[key] !== "string") {
+      throw new TypeError(`${key} must be a string`);
+    }
+  }
+  for (const key of ["sections", "heading"]) {
+    if (o[key] !== undefined && (typeof o[key] !== "string" || !o[key].trim())) {
+      throw new TypeError(`${key} must be a non-empty string`);
+    }
+  }
+  const isElement = (v) => typeof Element !== "undefined" && v instanceof Element;
+  if (o.root !== null && o.root !== undefined && !isElement(o.root) &&
+      (typeof o.root !== "object" || typeof o.root.querySelectorAll !== "function")) {
+    throw new TypeError("root must be an element or document");
+  }
+  if (o.scroller !== null && o.scroller !== undefined && !isElement(o.scroller)) {
+    throw new TypeError("scroller must be an element");
+  }
+  if (o.panel !== undefined && typeof o.panel !== "boolean" && !isElement(o.panel)) {
+    throw new TypeError("panel must be a boolean or an element");
+  }
+  return o;
+}
+
+export function setupCondense(data, reading, options) {
+  options = checkCondenseOptions(options);
   if (typeof document === "undefined" || !data || typeof data.blocks !== "object" || !reading?.blocks) return null;
   const {
-    root = document,
+    root: rootOpt = null,
     article = "article.paper",
     sections: sectionSel = "section",
     heading = ":scope > h2",
@@ -338,6 +396,7 @@ export function setupCondense(data, reading, options = {}) {
     scroller = null,
     noun = "paper",
   } = options;
+  const root = rootOpt ?? document;
 
   const ac = new AbortController();
   const on = (target, type, fn, opts) => target.addEventListener(type, fn, { ...opts, signal: ac.signal });
