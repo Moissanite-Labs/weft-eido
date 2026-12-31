@@ -167,6 +167,32 @@ const HEX8 = /^[0-9a-f]{8}$/;
 const UNSAFE = /<\s*(script|iframe|object|embed)\b|\son[a-z]+\s*=|javascript:/i;
 const plain = (html) => String(html).replace(/<[^>]*>/g, "");
 
+// The data helpers take plain options and plain lists. A mistyped key, a
+// "false" option, or a string list is a wiring mistake. It throws here with
+// the option or argument named, instead of dropping in silence or writing an
+// "undefined" key into the data.
+function checkPlain(value, name, known) {
+  const proto = value !== null && typeof value === "object" ? Object.getPrototypeOf(value) : undefined;
+  if (proto !== Object.prototype && proto !== null) throw new TypeError(`${name} must be a plain object`);
+  for (const key of Object.keys(value)) {
+    if (!known.includes(key)) throw new TypeError(`unknown ${name} option: ${key}`);
+  }
+  return value;
+}
+
+function checkPassages(passages, name) {
+  if (!Array.isArray(passages)) throw new TypeError(`${name} must be an array`);
+  const seen = new Set();
+  for (const p of passages) {
+    if (!p || typeof p !== "object" || Array.isArray(p)) throw new TypeError(`${name} entries must be objects`);
+    if (typeof p.hash !== "string" || !HEX8.test(p.hash)) throw new TypeError(`${name} hash must be eight lowercase hex digits`);
+    if (typeof p.text !== "string") throw new TypeError(`${name} text must be a string`);
+    if (seen.has(p.hash)) throw new TypeError(`duplicate ${name} hash: ${p.hash}`);
+    seen.add(p.hash);
+  }
+  return passages;
+}
+
 /**
  * Check a parsed `condensed.json`. Returns a list of problems, empty when it is sound.
  * Options: `against` is `{ passages: [{hash, text}], sectionIds: [string] }` from the page
@@ -174,7 +200,23 @@ const plain = (html) => String(html).replace(/<[^>]*>/g, "");
  * the writing rules (each level shorter than the one before; TL;DR at most 15 words,
  * ELI5 at most 40).
  */
-export function validateCondensed(data, { against = null, strict = false } = {}) {
+export function validateCondensed(data, options = {}) {
+  checkPlain(options, "options", ["against", "strict"]);
+  const { against = null, strict = false } = options;
+  if (typeof strict !== "boolean") throw new TypeError("strict must be a boolean");
+  if (against !== null) {
+    checkPlain(against, "against", ["passages", "sectionIds"]);
+    if (against.passages !== undefined) checkPassages(against.passages, "against.passages");
+    if (against.sectionIds !== undefined) {
+      if (!Array.isArray(against.sectionIds)) throw new TypeError("against.sectionIds must be an array");
+      const seen = new Set();
+      for (const id of against.sectionIds) {
+        if (typeof id !== "string" || !id.trim()) throw new TypeError("against.sectionIds entries must be non-blank strings");
+        if (seen.has(id)) throw new TypeError(`duplicate against.sectionIds entry: ${id}`);
+        seen.add(id);
+      }
+    }
+  }
   const out = [];
   const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
   if (!isObj(data)) return ["condensed data must be a JSON object"];
@@ -251,7 +293,16 @@ export function validateCondensed(data, { against = null, strict = false } = {})
  * passage's text and each section's title so a writer or an LLM can see what to condense.
  * The runtime ignores `source`; delete it before publishing if size matters.
  */
-export function skeleton(passages, sections = [], { source = true } = {}) {
+export function skeleton(passages, sections = [], options = {}) {
+  checkPlain(options, "options", ["source"]);
+  const { source = true } = options;
+  if (typeof source !== "boolean") throw new TypeError("source must be a boolean");
+  checkPassages(passages, "passages");
+  if (!Array.isArray(sections)) throw new TypeError("sections must be an array");
+  for (const section of sections) {
+    if (!section || typeof section !== "object" || Array.isArray(section)) throw new TypeError("sections entries must be objects");
+    if (typeof section.title !== "string") throw new TypeError("sections title must be a string");
+  }
   const data = { version: 1, levels: LEVELS.slice(0, 4), blocks: {}, headings: {}, tldr: {}, eli5: {} };
   const src = { blocks: {}, sections: {} };
   for (const p of passages) {
