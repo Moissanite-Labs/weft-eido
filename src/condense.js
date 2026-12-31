@@ -569,6 +569,10 @@ export function setupCondense(data, reading, options) {
 
   const ac = new AbortController();
   const on = (target, type, fn, opts) => target.addEventListener(type, fn, { ...opts, signal: ac.signal });
+  // Host callbacks are notices, not gates: a throw from one must not stop
+  // a level change, a render, or teardown halfway through the page.
+  const calmReading = (v) => { try { reading.calm?.(v); } catch { /* notice only */ } };
+  const recountReading = (el) => { try { reading.recount?.(el); } catch { /* notice only */ } };
   const store = {
     get: (k) => { if (storage === false) return null; try { return localStorage.getItem(`${storage}${k}`); } catch { return null; } },
     set: (k, v) => { if (storage === false) return; try { v === null ? localStorage.removeItem(`${storage}${k}`) : localStorage.setItem(`${storage}${k}`, v); } catch { /* not kept */ } },
@@ -705,7 +709,7 @@ export function setupCondense(data, reading, options) {
     if (it.passage) {
       it.el.classList.toggle("cx-condensed", to > 0);
       it.el.dataset.cx = LEVELS[to];
-      reading.recount?.(it.el);
+      recountReading(it.el);
     }
   }
 
@@ -922,7 +926,7 @@ export function setupCondense(data, reading, options) {
   })();
   on(window, "click", (ev) => {
     if (ev.target.closest?.(".cx-eli5, .cx-eli5-f")) {
-      reading.calm?.(0);
+      calmReading(0);
       setLevel(ELI5, "eli5");
     }
   });
@@ -1044,7 +1048,7 @@ export function setupCondense(data, reading, options) {
     };
 
     rungs.forEach((b) => on(b, "click", () => choose(+b.dataset.level)));
-    on(restore, "click", () => { reading.calm?.(0); setLevel(0, "chosen"); rungs[0].focus({ preventScroll: true }); });
+    on(restore, "click", () => { calmReading(0); setLevel(0, "chosen"); rungs[0].focus({ preventScroll: true }); });
     on($(".attn-help"), "click", () => {
       pop.hidden = !pop.hidden;
       if (!pop.hidden) $(".attn-pop-close").focus({ preventScroll: true });
@@ -1112,7 +1116,7 @@ export function setupCondense(data, reading, options) {
     if (!Number.isInteger(to)) throw new TypeError("setLevel level must be an integer");
     to = clamp(to, 0, top);
     if (off) ui.setOff(false, false);
-    reading.calm?.(to ? SPENT : 0);
+    calmReading(to ? SPENT : 0);
     setLevel(to, "chosen");
     if (to === level) render(true); // e.g. turned back on at the same level
   }
@@ -1127,7 +1131,7 @@ export function setupCondense(data, reading, options) {
       const to = nextLevel(r, level, performance.now() - lastStep, { canFold });
       if (to !== null) {
         lastStep = performance.now();
-        reading.calm?.(SPENT); // the squeeze spends the pressure that caused it
+        calmReading(SPENT); // the squeeze spends the pressure that caused it
         setLevel(to, "auto");
       } else if (withEli5 && shouldWander(r, level) && !wander.on) {
         wander.start();
@@ -1158,7 +1162,7 @@ export function setupCondense(data, reading, options) {
         p.el.innerHTML = p.html[0];
         p.el.classList.remove("cx-condensed", "cx-editing", "cx-peeking");
         delete p.el.dataset.cx;
-        reading.recount?.(p.el);
+        recountReading(p.el);
       }
       for (const s of sections) {
         s.head.timers.forEach(clearTimeout);
