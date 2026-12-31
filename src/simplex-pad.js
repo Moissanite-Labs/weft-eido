@@ -157,7 +157,11 @@ export function mountSimplexPad(container, options) {
     if (w.length !== 3) throw new RangeError("weights must have exactly three entries");
     current = projectToSimplex(w);
     draw();
-    if (emit && onChange) onChange(current.slice());
+    // onChange is a notice, not a gate: a throw from it must not report a
+    // move that already happened as a move that failed.
+    if (emit && onChange) {
+      try { onChange(current.slice()); } catch { /* notice only */ }
+    }
   };
   const toLocal = (ev) => {
     const r = svg.getBoundingClientRect();
