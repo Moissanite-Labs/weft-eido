@@ -42,7 +42,8 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 /**
  * Mount an SVG simplex pad. `labels` are the three vertex names; `onChange`
  * receives normalised weights [wA, wB, wC]. Keyboard: arrow keys move the
- * point by 2% of the triangle height.
+ * point by 2% of the triangle height. The handle is { set, get, destroy }:
+ * destroy removes the pad and stops it, and set rests after that.
  */
 export function mountSimplexPad(container, { labels, weights = [1, 0, 0], hues = [], onChange }) {
   const size = 220;
@@ -96,7 +97,9 @@ export function mountSimplexPad(container, { labels, weights = [1, 0, 0], hues =
     });
     svg.setAttribute("aria-valuetext", labels.map((l, i) => `${l} ${Math.round(current[i] * 100)}%`).join(", "));
   };
+  let destroyed = false;
   const set = (w, emit = true) => {
+    if (destroyed) return;
     current = projectToSimplex(w);
     draw();
     if (emit && onChange) onChange(current.slice());
@@ -107,6 +110,7 @@ export function mountSimplexPad(container, { labels, weights = [1, 0, 0], hues =
   };
   let dragging = false;
   svg.addEventListener("pointerdown", (ev) => {
+    if (destroyed) return;
     dragging = true;
     svg.setPointerCapture(ev.pointerId);
     set(weightsAt(toLocal(ev), A, B, C));
@@ -120,6 +124,7 @@ export function mountSimplexPad(container, { labels, weights = [1, 0, 0], hues =
   svg.addEventListener("pointerup", stop);
   svg.addEventListener("pointercancel", stop);
   svg.addEventListener("keydown", (ev) => {
+    if (destroyed) return;
     const d = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[ev.key];
     if (!d) return;
     ev.preventDefault();
@@ -129,5 +134,11 @@ export function mountSimplexPad(container, { labels, weights = [1, 0, 0], hues =
   });
   container.appendChild(svg);
   draw();
-  return { set, get: () => current.slice() };
+  const destroy = () => {
+    if (destroyed) return;
+    destroyed = true;
+    dragging = false;
+    svg.remove();
+  };
+  return { set, get: () => current.slice(), destroy };
 }
