@@ -244,6 +244,50 @@ const DEFAULT_SKIP = "pre, code, button, label, form, figure, table, nav, aside,
 const OWN = ".cx-sum, .cx-peek, .cx-ui, .cx-eli5-slot, .cx-eli5-float";
 const defaultSectionId = (el) => el.id || (el.classList.contains("abstract") ? "abstract" : "");
 
+// A wrong option shape fails at the call, naming the option, instead of
+// returning the wrong list in silence or failing later inside the page work.
+function checkExtractCall(root, options, keys) {
+  if (root === undefined) root = typeof document !== "undefined" ? document : undefined;
+  if (root === null || typeof root !== "object" || typeof root.querySelectorAll !== "function") {
+    throw new TypeError("root must be an element or document");
+  }
+  if (options === undefined) return [root, {}];
+  const proto = options !== null && typeof options === "object" ? Object.getPrototypeOf(options) : undefined;
+  if (proto !== Object.prototype && proto !== null) {
+    throw new TypeError("options must be a plain object");
+  }
+  for (const key of Object.keys(options)) {
+    if (!keys.has(key)) throw new TypeError(`unknown option: ${key}`);
+  }
+  const o = options;
+  if (o.minWords !== undefined && (!Number.isInteger(o.minWords) || o.minWords < 0)) {
+    throw new TypeError("minWords must be an integer of at least 0");
+  }
+  if (o.sectionId !== undefined && typeof o.sectionId !== "function") {
+    throw new TypeError("sectionId must be a function");
+  }
+  if (o.article !== undefined && typeof o.article !== "string") {
+    throw new TypeError("article must be a string");
+  }
+  for (const key of ["sections", "heading"]) {
+    if (o[key] !== undefined && (typeof o[key] !== "string" || !o[key].trim())) {
+      throw new TypeError(`${key} must be a non-empty string`);
+    }
+  }
+  if (o.blocks !== undefined &&
+      !((typeof o.blocks === "string" && o.blocks.trim()) ||
+        (o.blocks !== null && typeof o.blocks === "object" && typeof o.blocks[Symbol.iterator] === "function"))) {
+    throw new TypeError("blocks must be a non-empty string or an iterable of elements");
+  }
+  if (o.skip !== undefined && o.skip !== false && o.skip !== null && o.skip !== "" &&
+      (typeof o.skip !== "string" || !o.skip.trim())) {
+    throw new TypeError("skip must be a non-empty string, or false to switch it off");
+  }
+  return [root, o];
+}
+const PASSAGE_OPTION_KEYS = new Set(["blocks", "skip", "minWords", "article", "sections", "sectionId"]);
+const SECTION_OPTION_KEYS = new Set(["article", "sections", "heading", "sectionId"]);
+
 /**
  * The passages the module would condense in `root`, with their hash and normalised text.
  * Same rule as the reading score: the elements matching `blocks`, outside `skip`, with no
@@ -251,8 +295,10 @@ const defaultSectionId = (el) => el.id || (el.classList.contains("abstract") ? "
  * has not been condensed (no `condensed.json` yet, or at level 0), because the hash is of the
  * text as it stands. Returns `[{ el, hash, text, words, section }]`.
  */
-export function extractPassages(root = document, { blocks = DEFAULT_BLOCKS, skip = DEFAULT_SKIP, minWords = 4, article = "article.paper", sections = "section", sectionId = defaultSectionId } = {}) {
-  const els = typeof blocks === "string" ? [...root.querySelectorAll(blocks)] : [...blocks];
+export function extractPassages(root, options) {
+  const [checkedRoot, { blocks = DEFAULT_BLOCKS, skip = DEFAULT_SKIP, minWords = 4, article = "article.paper", sections = "section", sectionId = defaultSectionId }] =
+    checkExtractCall(root, options, PASSAGE_OPTION_KEYS);
+  const els = typeof blocks === "string" ? [...checkedRoot.querySelectorAll(blocks)] : [...blocks];
   return els
     .filter((el) => !(skip && el.closest(skip)) && !el.closest(OWN) && !el.querySelector("p, li"))
     .map((el) => {
@@ -264,9 +310,11 @@ export function extractPassages(root = document, { blocks = DEFAULT_BLOCKS, skip
 }
 
 /** The sections that can fold: `[{ el, id, title }]`, for `skeleton`. Same options as `setupCondense`. */
-export function extractSections(root = document, { article = "article.paper", sections = "section", heading = ":scope > h2", sectionId = defaultSectionId } = {}) {
+export function extractSections(root, options) {
+  const [checkedRoot, { article = "article.paper", sections = "section", heading = ":scope > h2", sectionId = defaultSectionId }] =
+    checkExtractCall(root, options, SECTION_OPTION_KEYS);
   const sel = article ? `${article} ${sections}` : sections;
-  return [...root.querySelectorAll(sel)]
+  return [...checkedRoot.querySelectorAll(sel)]
     .map((el) => {
       const h = el.querySelector(heading);
       const id = sectionId(el);
