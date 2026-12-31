@@ -312,9 +312,49 @@ const WARN = (id) => `
  *
  * Handle: { blocks, stats, calm(to), recount(el), pin(value), restless, destroy() }.
  */
-export function setupReadingWeave(options = {}) {
-  if (active || typeof document === "undefined") return null;
+const OPTION_KEYS = new Set(Object.keys(DEFAULTS));
+
+function checkOptions(options) {
+  if (options === undefined) return {};
+  const proto = options !== null && typeof options === "object" ? Object.getPrototypeOf(options) : undefined;
+  if (proto !== Object.prototype && proto !== null) {
+    throw new TypeError("options must be a plain object");
+  }
+  for (const key of Object.keys(options)) {
+    if (!OPTION_KEYS.has(key)) throw new TypeError(`unknown option: ${key}`);
+  }
   const o = { ...DEFAULTS, ...options };
+  for (const key of ["motion", "params"]) {
+    if (typeof o[key] !== "boolean") throw new TypeError(`${key} must be a boolean`);
+  }
+  for (const key of ["blocks", "skip", "drift"]) {
+    if (typeof o[key] !== "string" || !o[key].trim()) {
+      throw new TypeError(`${key} must be a non-empty string`);
+    }
+  }
+  if (o.storage !== false && (typeof o.storage !== "string" || !o.storage.trim())) {
+    throw new TypeError("storage must be false or a non-empty string");
+  }
+  if (o.onChange !== null && o.onChange !== undefined && typeof o.onChange !== "function") {
+    throw new TypeError("onChange must be a function");
+  }
+  if (o.root !== null && o.root !== undefined &&
+      (typeof o.root !== "object" || typeof o.root.querySelectorAll !== "function")) {
+    throw new TypeError("root must be an element or document");
+  }
+  const isElement = (v) => typeof Element !== "undefined" && v instanceof Element;
+  if (o.scroller !== null && o.scroller !== undefined && !isElement(o.scroller)) {
+    throw new TypeError("scroller must be an element");
+  }
+  if (typeof o.panel !== "boolean" && !isElement(o.panel)) {
+    throw new TypeError("panel must be a boolean or an element");
+  }
+  return o;
+}
+
+export function setupReadingWeave(options) {
+  const o = checkOptions(options);
+  if (active || typeof document === "undefined") return null;
   const doc = document;
   const rootEl = o.root || doc;
   const scroller = o.scroller instanceof Element ? o.scroller : null;
