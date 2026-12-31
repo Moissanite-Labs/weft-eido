@@ -22,7 +22,7 @@
 // a pointer event, and a failsafe in theme.js shows the page if this file
 // fails to load.
 
-import { TIDE_HUE, oklchToRgb, LOOM, PACE, TAU, clamp, clamp01, smooth, partialAmps, rippleAt, bandSpan, mediumScale, rectReach, frontSpeed, unfoldProgress, frontOrigin, palette, threadGap } from "./loom-core.js";
+import { TIDE_HUE, oklchToRgb, LOOM, PACE, TAU, clamp, clamp01, smooth, partialAmps, rippleAt, bandSpan, mediumScale, calmWakeDelay, rectReach, frontSpeed, unfoldProgress, frontOrigin, palette, threadGap } from "./loom-core.js";
 import { glyphBit, fontCode, encodeFontTable, GLYPH_COLS, GLYPH_ROWS, GLYPH_ADVANCE } from "../../src/glyph-font.js";
 import { attention } from "../../src/reading-weave.js";
 import { hueDegrees, driveState, rippleSpec, sceneSpec, listenerSpec } from "./loom-inputs.js";
@@ -602,8 +602,10 @@ function measureScene(s) { s.w = s.canvas.clientWidth; s.h = s.canvas.clientHeig
  * something changed, so draw the settled state.
  * Two ways to draw less: set `impl.calm` for a figure that moves slowly enough
  * for half rate, and return false from frame() once the next frame would look
- * the same. A settled figure rests until invalidate(), a resize, a new palette
- * or its return to view.
+ * the same. A settled figure rests until one of these wakes it:
+ * invalidate(), its own size changing, the window resizing, a new palette,
+ * its return to view, reduced motion changing, or the display density
+ * changing. That is the whole list. A new wake path belongs in this list.
  * Returns { invalidate() } to ask for a redraw after input.
  */
 export function scene(canvas, impl) {
@@ -802,7 +804,26 @@ export function onFrame(fn) { hooks.add(listenerSpec(fn, "onFrame")); kick(); re
 /** Run fn(palette) whenever theme or hue changes. */
 export function onPalette(fn) { repaint.add(listenerSpec(fn, "onPalette")); return () => repaint.delete(fn); }
 
-let raf = 0, last = 0;
+let raf = 0, last = 0, calmTimer = 0;
+/** Work that needs the next display frame, not the calm due time. */
+function frameBusy() {
+  if (S.ripples.length || genesis !== null || S.genesis < 1 || S.drive !== null) return true;
+  if (pendingEntry.length || hooks.size || S.sy !== mediumSy) return true;
+  for (const u of units.values()) if (u.front) return true;
+  // A visible figure that is dirty, still moving, or calm keeps full rate.
+  // Calm figures alternate with the medium, so their wakes stay on display frames.
+  for (const s of scenes) if (s.visible && (s.dirty || !s.rest)) return true;
+  return false;
+}
+function scheduleNext(nowMs) {
+  if (reduced() || document.hidden) return;
+  const delay = frameBusy() ? 0 : calmWakeDelay(nowMs, mediumAt);
+  if (delay > 0) {
+    calmTimer = setTimeout(() => { calmTimer = 0; kick(); }, delay);
+    return;
+  }
+  raf = requestAnimationFrame(frame);
+}
 function frame(nowMs) {
   raf = 0;
   const red = reduced();
@@ -822,10 +843,13 @@ function frame(nowMs) {
   }
   runScenes(nowMs, mediumRested);
   for (const fn of hooks) { try { fn(nowMs, dt); } catch (e) { console.error("loom hook", e); } }
-  if (!red && !document.hidden) raf = requestAnimationFrame(frame);
+  if (!red) scheduleNext(nowMs);
 }
 /** Ask for a frame. Under reduced motion this draws once; otherwise it keeps the loop alive. */
-export function kick() { if (!raf) raf = requestAnimationFrame(frame); }
+export function kick() {
+  if (calmTimer) { clearTimeout(calmTimer); calmTimer = 0; }
+  if (!raf) raf = requestAnimationFrame(frame);
+}
 
 /* ------------------------------------------------------------------ */
 /* Shared page behaviour: theme, copy buttons, live source blocks      */
@@ -915,6 +939,17 @@ function boot() {
   sizeMedium();
   cacheColumns();
   window.addEventListener("resize", () => { sizeMedium(); cacheColumns(); for (const s of scenes) s.dirty = true; kick(); });
+  // Moving to a display with a different density can keep the CSS size, so no resize fires.
+  const watchDensity = () => {
+    const mq = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+    mq.addEventListener?.("change", () => {
+      sizeMedium();
+      for (const s of scenes) s.dirty = true;
+      kick();
+      watchDensity(); // re-arm at the new density
+    }, { once: true });
+  };
+  watchDensity();
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { last = 0; kick(); } });
   initTheme();
   initCopy();

@@ -134,6 +134,10 @@ look the same, and the figure rests until `invalidate()`; set `calm: true` for o
 rate. The pure parts, `loom-core.js`, `harmonic-math.js` and `weave-math.js`, are tested in Node like the modules. A
 new page joins the weave with one entry and its threads in `site/assets/weave-graph.js`; a test fails until it does.
 
+Each page carries a hand written `modulepreload` list, 78 links across 17 pages, so the runtime is fetched
+early. Scripts named by a `src` tag stay out of the list, because the browser finds them in the markup. Modules
+an inline script imports go in, with everything behind them. A site test pins each list to that rule.
+
 Pushes to `main` publish the site with GitHub Pages ([`.github/workflows/pages.yml`](.github/workflows/pages.yml)).
 
 ## Contributing

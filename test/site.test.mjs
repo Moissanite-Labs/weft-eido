@@ -57,6 +57,37 @@ test("module imports and fetches in site pages and scripts resolve", () => {
   assert.deepEqual(bad, []);
 });
 
+test("each page preloads the modules behind its entry scripts, no more and no less", () => {
+  // The modulepreload lists are written by hand in each page. Content stays
+  // hidden until the runtime arrives, so a module missing from a list is
+  // fetched late again, and a stale entry costs a wasted request.
+  const rel = (f) => path.relative(repo, f);
+  const resolve = (from, ref) => path.resolve(path.dirname(from), ref);
+  const importRefs = (text) => [
+    ...text.matchAll(/\bfrom\s+"(\.{1,2}\/[^"]+)"/g),
+    ...text.matchAll(/\bimport\s*(?:\(\s*)?"(\.{1,2}\/[^"]+)"/g),
+  ].map((m) => m[1]);
+  for (const f of htmlFiles) {
+    // Code shown on the page (inside <pre>) is an example, not something the page runs.
+    const html = fs.readFileSync(f, "utf8").replace(/<pre[\s\S]*?<\/pre>/g, "");
+    const preload = [...html.matchAll(/<link rel="modulepreload" href="([^"]+)"/g)].map((m) => resolve(f, m[1]));
+    // Scripts named by a src tag are found in the markup and stay out of the
+    // list. Modules an inline script imports are in the list, with everything
+    // behind them.
+    const entries = new Set([...html.matchAll(/<script[^>]+src="([^"]+)"/g)].map((m) => resolve(f, m[1])));
+    const graph = new Set();
+    const stack = [...entries, ...importRefs(html).map((r) => resolve(f, r))];
+    while (stack.length) {
+      const cur = stack.pop();
+      if (graph.has(cur) || !fs.existsSync(cur)) continue;
+      graph.add(cur);
+      if (cur.endsWith(".js")) for (const r of importRefs(fs.readFileSync(cur, "utf8"))) stack.push(resolve(cur, r));
+    }
+    const expected = [...graph].filter((g) => !entries.has(g)).map(rel).sort();
+    assert.deepEqual(preload.map(rel).sort(), expected, `${rel(f)} preload list does not match its import graph`);
+  }
+});
+
 test("every page links the shared theme and loads without a missing asset", () => {
   for (const f of htmlFiles) {
     const tags = htmlTags(fs.readFileSync(f, "utf8"));
@@ -132,4 +163,39 @@ test("pages that import a reading module also link its stylesheet", () => {
       assert.ok(links.some((r) => r.split(/[?#]/)[0].endsWith(`css/${css}`)), `${path.relative(repo, f)} imports ${js} but does not link ${css}`);
     }
   }
+});
+
+test("a display density change re-sizes the medium and wakes resting figures", () => {
+  const loom = fs.readFileSync(path.join(siteDir, "assets", "loom.js"), "utf8");
+  // The watch is a resolution query built from the current density, so it
+  // fires when the density changes even if the CSS size does not.
+  assert.match(loom, /matchMedia\(`\(resolution: \$\{window\.devicePixelRatio\}dppx\)`\)/);
+  const watch = loom.match(/const watchDensity = \(\) => \{[\s\S]*?\n  \};/);
+  assert.ok(watch, "watchDensity is defined in boot()");
+  assert.match(watch[0], /sizeMedium\(\)/, "the medium re-reads the density");
+  assert.match(watch[0], /for \(const s of scenes\) s\.dirty = true;/, "resting figures redraw at the new scale");
+  assert.match(watch[0], /kick\(\)/, "the loop runs even if every figure was resting");
+  assert.match(watch[0], /watchDensity\(\); \/\/ re-arm/, "the query re-arms at the new density");
+  assert.match(loom, /\n  watchDensity\(\);\n/, "the watch starts at boot");
+});
+
+test("the scene wake list names every path that marks a figure dirty", () => {
+  const loom = fs.readFileSync(path.join(siteDir, "assets", "loom.js"), "utf8");
+  const comment = loom.match(/A settled figure rests until one of these wakes it:([\s\S]*?)That is the whole list\./);
+  assert.ok(comment, "scene() states the wake list");
+  const wakes = [
+    ["invalidate()", /return \{ invalidate\(\) \{ s\.dirty = true; kick\(\); \} \};/],
+    ["its own size changing", /new ResizeObserver[\s\S]*?measureScene\(s\); s\.dirty = true;/],
+    ["the window resizing", /window\.addEventListener\("resize"[\s\S]*?for \(const s of scenes\) s\.dirty = true;/],
+    ["a new palette", /function refreshPalette\(\) \{[\s\S]*?for \(const s of scenes\) s\.dirty = true;/],
+    ["return to view", /if \(s\.visible\) \{ s\.dirty = true; kick\(\); \}/],
+    ["reduced motion changing", /reducedMQ\.addEventListener[\s\S]*?for \(const s of scenes\) s\.dirty = true;/],
+    ["the display density changing", /const watchDensity[\s\S]*?for \(const s of scenes\) s\.dirty = true;/],
+  ];
+  for (const [name, code] of wakes) {
+    assert.ok(comment[1].replace(/\n \* /g, " ").includes(name), `the wake list names ${name}`);
+    assert.match(loom, code, `${name} marks the figure dirty`);
+  }
+  // A new dirty marking is a new wake path. It belongs in the list above.
+  assert.equal(loom.match(/s\.dirty = true/g).length, wakes.length);
 });
