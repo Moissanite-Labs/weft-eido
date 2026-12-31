@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { validateCondensed } from "../src/condense.js";
 import { parseHtml } from "./helpers/html-passages.mjs";
+import { htmlTags, isExternal, jsRefs, resolvesToFile as resolves, urlRefs, workflowUses } from "./helpers/site-guards.mjs";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const siteDir = path.join(repo, "site");
@@ -22,15 +23,7 @@ function walk(dir, out = []) {
 const files = walk(siteDir);
 const htmlFiles = files.filter((f) => f.endsWith(".html"));
 
-function resolvesToFile(from, ref) {
-  const clean = ref.split("#")[0].split("?")[0];
-  if (!clean) return true;
-  const target = clean.startsWith("/") ? path.join(repo, clean) : path.resolve(path.dirname(from), clean);
-  if (!target.startsWith(repo)) return false;
-  if (fs.existsSync(target) && fs.statSync(target).isFile()) return true;
-  return fs.existsSync(target) && fs.statSync(target).isDirectory() && fs.existsSync(path.join(target, "index.html"));
-}
-const isExternal = (r) => /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(r);
+const resolvesToFile = (from, ref) => resolves(repo, from, ref);
 
 test("every src module has a component page", () => {
   const modules = fs.readdirSync(path.join(repo, "src")).filter((f) => f.endsWith(".js")).map((f) => f.replace(/\.js$/, ""));
@@ -39,15 +32,15 @@ test("every src module has a component page", () => {
     assert.ok(fs.existsSync(path.join(siteDir, "components", `${m}.html`)), `site/components/${m}.html is missing`);
   }
   const index = fs.readFileSync(path.join(siteDir, "components", "index.html"), "utf8");
-  for (const m of modules) assert.ok(index.includes(`href="${m}.html"`), `components/index.html does not link ${m}.html`);
+  const linked = new Set(urlRefs(htmlTags(index)));
+  for (const m of modules) assert.ok(linked.has(`${m}.html`), `components/index.html does not link ${m}.html`);
 });
 
-test("every relative href and src in site/**/*.html resolves to a file", () => {
+test("every relative link target in site/**/*.html resolves to a file", () => {
   const bad = [];
   for (const f of htmlFiles) {
     const html = fs.readFileSync(f, "utf8");
-    for (const m of html.matchAll(/\b(?:href|src)\s*=\s*"([^"]*)"/g)) {
-      const ref = m[1];
+    for (const ref of urlRefs(htmlTags(html))) {
       if (!ref || isExternal(ref)) continue;
       if (!resolvesToFile(f, ref)) bad.push(`${path.relative(repo, f)}: ${ref}`);
     }
@@ -59,18 +52,17 @@ test("module imports and fetches in site pages and scripts resolve", () => {
   const bad = [];
   for (const f of files.filter((x) => /\.(html|js)$/.test(x))) {
     const text = fs.readFileSync(f, "utf8");
-    const refs = [...text.matchAll(/\bfrom\s+"(\.{1,2}\/[^"]+)"/g), ...text.matchAll(/\b(?:loadCondensed|import)\(\s*"(\.{1,2}\/[^"]+|[\w-]+\.json)"/g)].map((m) => m[1]);
-    for (const ref of refs) if (!resolvesToFile(f, ref)) bad.push(`${path.relative(repo, f)}: ${ref}`);
+    for (const ref of jsRefs(text)) if (!resolvesToFile(f, ref)) bad.push(`${path.relative(repo, f)}: ${ref}`);
   }
   assert.deepEqual(bad, []);
 });
 
 test("every page links the shared theme and loads without a missing asset", () => {
   for (const f of htmlFiles) {
-    const html = fs.readFileSync(f, "utf8");
-    assert.match(html, /<title>[^<]+<\/title>/, `${f} needs a title`);
-    assert.match(html, /<main id="main">/, `${f} needs a main landmark`);
-    assert.match(html, /assets\/site\.css/, `${f} needs the site stylesheet`);
+    const tags = htmlTags(fs.readFileSync(f, "utf8"));
+    assert.ok(tags.some((t) => t.name === "title" && t.text.trim()), `${f} needs a title`);
+    assert.ok(tags.some((t) => t.name === "main" && t.attrs.get("id") === "main"), `${f} needs a main landmark`);
+    assert.ok(tags.some((t) => t.name === "link" && /(?:^|\/)assets\/site\.css$/.test((t.attrs.get("href") || "").split(/[?#]/)[0])), `${f} needs the site stylesheet`);
   }
 });
 
@@ -91,10 +83,18 @@ test("site/condensed.json matches every passage on philosophy.html", () => {
 
 test("links inside condensed variants resolve", () => {
   const json = path.join(siteDir, "condensed.json");
-  const text = fs.readFileSync(json, "utf8");
+  const data = JSON.parse(fs.readFileSync(json, "utf8"));
+  const strings = [];
+  (function collect(v) {
+    if (typeof v === "string") strings.push(v);
+    else if (Array.isArray(v)) v.forEach(collect);
+    else if (v && typeof v === "object") Object.values(v).forEach(collect);
+  })(data);
   const bad = [];
-  for (const m of text.matchAll(/href=\\"([^"\\]+)\\"/g)) {
-    if (!isExternal(m[1]) && !resolvesToFile(path.join(siteDir, "philosophy.html"), m[1])) bad.push(m[1]);
+  for (const text of strings) {
+    for (const ref of urlRefs(htmlTags(text))) {
+      if (!isExternal(ref) && !resolvesToFile(path.join(siteDir, "philosophy.html"), ref)) bad.push(ref);
+    }
   }
   assert.deepEqual(bad, []);
 });
@@ -111,9 +111,9 @@ test("the demo data on the condense page is sound", () => {
 
 test("the Pages workflow pins every action to a commit SHA", () => {
   const wf = fs.readFileSync(path.join(repo, ".github", "workflows", "pages.yml"), "utf8");
-  const uses = [...wf.matchAll(/uses:\s*(\S+)\s*(#.*)?/g)];
+  const uses = workflowUses(wf);
   assert.ok(uses.length >= 4);
-  for (const [, ref, comment] of uses) {
+  for (const { ref, comment } of uses) {
     assert.match(ref, /@[0-9a-f]{40}$/, `${ref} is not pinned to a full SHA`);
     assert.match(comment || "", /# v\d/, `${ref} needs a # vX.Y.Z comment`);
   }
@@ -125,9 +125,11 @@ test("pages that import a reading module also link its stylesheet", () => {
     const html = fs.readFileSync(f, "utf8");
     // Code shown on the page (inside <pre>) is an example, not something the page runs.
     const live = html.replace(/<pre[\s\S]*?<\/pre>/g, "");
+    const refs = jsRefs(live);
+    const links = urlRefs(htmlTags(live));
     for (const [js, css] of Object.entries(needs)) {
-      if (!new RegExp(`import[^;]*src/${js.replace(".", "\\.")}`).test(live)) continue;
-      assert.match(live, new RegExp(`<link[^>]+href="[^"]*css/${css.replace(".", "\\.")}"`), `${path.relative(repo, f)} imports ${js} but does not link ${css}`);
+      if (!refs.some((r) => r.endsWith(`src/${js}`))) continue;
+      assert.ok(links.some((r) => r.split(/[?#]/)[0].endsWith(`css/${css}`)), `${path.relative(repo, f)} imports ${js} but does not link ${css}`);
     }
   }
 });
