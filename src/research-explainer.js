@@ -31,12 +31,49 @@ export function rangeProgress(value, min, max) {
   return ((v - min) / (max - min)) * 100;
 }
 
+// formatMetric trusted its options. A fractional precision truncated
+// in silence, a string or boolean precision coerced, and null or NaN
+// printed zero decimal places. An out-of-range precision threw from
+// inside toFixed, naming no argument, and a non-finite value returned
+// "n/a" before any of that was reached. A mistyped key was dropped, so
+// the readout printed at the default precision. A small negative value
+// that rounds to zero kept its minus sign and printed "-0.000".
+// Options are now checked by name before the value, and a rounded
+// zero prints without a minus sign.
+const FORMAT_METRIC_KEYS = ["precision", "signed", "suffix"];
+
 export function formatMetric(value, options = {}) {
-  const { precision = 3, signed = false, suffix = "" } = options;
+  const opts = options ?? {};
+  if (typeof opts !== "object" || Array.isArray(opts)) {
+    throw new TypeError("formatMetric: options must be a plain object");
+  }
+  const proto = Object.getPrototypeOf(opts);
+  if (proto !== Object.prototype && proto !== null) {
+    throw new TypeError("formatMetric: options must be a plain object");
+  }
+  const unknown = Object.keys(opts).filter((key) => !FORMAT_METRIC_KEYS.includes(key));
+  if (unknown.length > 0) {
+    throw new TypeError(
+      `formatMetric: unknown option${unknown.length > 1 ? "s" : ""} ${unknown.join(", ")}; known options are ${FORMAT_METRIC_KEYS.join(", ")}`,
+    );
+  }
+  const precision = opts.precision ?? 3;
+  if (!Number.isInteger(precision) || precision < 0 || precision > 100) {
+    throw new RangeError("formatMetric: precision must be an integer between 0 and 100");
+  }
+  const signed = opts.signed ?? false;
+  if (typeof signed !== "boolean") {
+    throw new TypeError("formatMetric: signed must be a boolean");
+  }
+  const suffix = opts.suffix ?? "";
+  if (typeof suffix !== "string") {
+    throw new TypeError("formatMetric: suffix must be a string");
+  }
   if (!Number.isFinite(value)) return "n/a";
   const normalized = Math.abs(value) < 10 ** -(precision + 1) ? 0 : value;
   const text = Math.abs(normalized).toFixed(precision);
-  if (normalized < 0) return `-${text}${suffix}`;
+  const roundsToZero = /^0(\.0+)?$/.test(text);
+  if (normalized < 0 && !roundsToZero) return `-${text}${suffix}`;
   return `${signed ? "+" : ""}${text}${suffix}`;
 }
 
