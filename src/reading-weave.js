@@ -832,10 +832,12 @@ export function setupReadingWeave(options = {}) {
     stats,
     /** Settle the score (never raise it), e.g. when the visitor undoes what the score has done. */
     calm(to = 0) {
+      if (dead) return;
       if (pinned === null) restless = attention.restless = Math.min(restless, clamp01(to));
     },
     /** A block's text changed: re-count its words so the time it needs stays fair. */
     recount(el) {
+      if (dead) return;
       const b = byEl.get(el);
       if (!b) return;
       b.words = countWords(el.textContent);
@@ -843,6 +845,7 @@ export function setupReadingWeave(options = {}) {
     },
     /** Hold the score at a value in [0, 1], or pass null to measure the reader again. */
     pin(value) {
+      if (dead) return;
       pinned = typeof value === "number" ? clamp01(value) : null;
       if (pinned !== null) restless = attention.restless = pinned;
     },
