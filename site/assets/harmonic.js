@@ -32,13 +32,22 @@ const pressable = (buttons, onPick) => {
  * Takes the text, or a function that builds it, which runs only when due.
  */
 function writer(el, every = 120) {
-  let last = 0;
-  return (text, force = false) => {
-    const now = performance.now();
-    if (!el || (!force && now - last < every)) return;
-    last = now;
-    const next = typeof text === "function" ? text() : text;
+  let last = 0, pending = null, timer = 0;
+  const flush = () => {
+    timer = 0;
+    last = performance.now();
+    const next = typeof pending === "function" ? pending() : pending;
+    pending = null;
     if (el.textContent !== next) el.textContent = next;
+  };
+  return (text, force = false) => {
+    if (!el) return;
+    pending = text;
+    const now = performance.now();
+    // A throttled call is kept, not dropped: the last value paints when
+    // the window ends, even if no later frame calls again.
+    if (force || now - last >= every) { clearTimeout(timer); flush(); }
+    else if (!timer) timer = setTimeout(flush, every - (now - last));
   };
 }
 

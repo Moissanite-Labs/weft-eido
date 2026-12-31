@@ -673,16 +673,16 @@ export function setupReadingWeave(options = {}) {
       pop.hidden = true;
       root.classList.remove("attn-point-x");
     };
-    const setMin = (m) => {
+    const setMin = (m, write = true) => {
       minimised = m;
-      store.set("min", m ? "1" : null);
+      if (write) store.set("min", m ? "1" : null);
       panelEl.hidden = m;
       dock.hidden = !m;
       if (m && popKind === "help") closePop();
     };
-    const setOff = (v) => {
+    const setOff = (v, write = true) => {
       off = v;
-      store.set("off", v ? "1" : null);
+      if (write) store.set("off", v ? "1" : null);
       html.classList.toggle("attn-off", v);
       $(".attn-on").hidden = !v;
       xBtn.hidden = v;
@@ -704,6 +704,24 @@ export function setupReadingWeave(options = {}) {
     warn.addEventListener("click", () => openPop("warn"));
     $(".attn-pop-close").addEventListener("click", closePop);
     listen(ownerWin, "keydown", (ev) => { if (ev.key === "Escape" && popKind) closePop(); });
+
+    // Another tab shares the stored off and minimised choices. Apply its
+    // change here, writing nothing back, so tabs cannot bounce storage
+    // events between them. A cleared store reads as the first visit defaults.
+    // Focus stays where it is: only a press in this tab moves it.
+    if (o.storage !== false) listen(ownerWin, "storage", (ev) => {
+      let local = null;
+      try { local = ownerWin.localStorage; } catch { /* storage may be blocked */ }
+      if (ev.storageArea && local && ev.storageArea !== local) return;
+      if (ev.key === null || ev.key === `${o.storage}-off`) {
+        const next = ev.key !== null && ev.newValue === "1";
+        if (next !== off) setOff(next, false);
+      }
+      if (ev.key === null || ev.key === `${o.storage}-min`) {
+        const next = ev.key !== null && ev.newValue === "1";
+        if (next !== minimised) setMin(next, false);
+      }
+    });
 
     const status = $(".attn-status"), fill = $(".attn-meter span"), readN = $(".attn-read-n"), skipN = $(".attn-skip-n"), dbg = $(".attn-debug");
     // This runs every frame. Writing the same text again would still cost a layout, so only changes are written.
