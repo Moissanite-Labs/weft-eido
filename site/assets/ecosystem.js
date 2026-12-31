@@ -254,26 +254,31 @@ function describe(place) {
 }
 
 function layoutMap(w, h, density) {
-  const prev = MAP.w && MAP.pos ? MAP.pos.map((p) => ({ x: (p.x / MAP.w) * w, y: (p.y / MAP.h) * h })) : null;
-  const run = settle(PLACES, { width: w, height: h, record: prev ? 0 : 8, from: prev });
-  MAP.w = w; MAP.h = h; MAP.pos = run.pos; MAP.r = run.r; MAP.frames = prev ? null : run.frames;
+  // Only the wavelength depends on density. At the same box size the settled
+  // positions stand, so a density change rebuilds the sources and grid alone.
+  // The buffers, edge window, and offscreen canvas keep their size too.
+  if (!MAP.pos || MAP.w !== w || MAP.h !== h) {
+    const prev = MAP.w && MAP.pos ? MAP.pos.map((p) => ({ x: (p.x / MAP.w) * w, y: (p.y / MAP.h) * h })) : null;
+    const run = settle(PLACES, { width: w, height: h, record: prev ? 0 : 8, from: prev });
+    MAP.w = w; MAP.h = h; MAP.pos = run.pos; MAP.r = run.r; MAP.frames = prev ? null : run.frames;
+    MAP.cell = Math.max(5, Math.min(w, h) / 92);
+    MAP.cols = Math.ceil(w / MAP.cell) + 1; MAP.rows = Math.ceil(h / MAP.cell) + 1;
+    MAP.d0 = Math.min(w, h) * 0.07;
+    MAP.buf = new Float32Array(MAP.cols * MAP.rows);
+    // Edge window: the field thins to nothing at the canvas edge, so it has no rim.
+    MAP.win = new Float32Array(MAP.cols * MAP.rows);
+    const ex = MAP.cols * 0.14, ey = MAP.rows * 0.16;
+    for (let j = 0; j < MAP.rows; j += 1) for (let i = 0; i < MAP.cols; i += 1) {
+      const u = Math.min(1, Math.min(i, MAP.cols - 1 - i) / ex), q = Math.min(1, Math.min(j, MAP.rows - 1 - j) / ey);
+      MAP.win[j * MAP.cols + i] = u * u * (3 - 2 * u) * q * q * (3 - 2 * q);
+    }
+    MAP.off = document.createElement("canvas");
+    MAP.off.width = MAP.cols; MAP.off.height = MAP.rows;
+    MAP.img = MAP.off.getContext("2d").createImageData(MAP.cols, MAP.rows);
+  }
   MAP.density = density; MAP.frame = -1;
   MAP.src = sources(PLACES, MAP.pos, { width: w, height: h, density });
-  MAP.cell = Math.max(5, Math.min(w, h) / 92);
-  MAP.cols = Math.ceil(w / MAP.cell) + 1; MAP.rows = Math.ceil(h / MAP.cell) + 1;
-  MAP.d0 = Math.min(w, h) * 0.07;
-  MAP.grid = prepareGrid(MAP.src, MAP.cols, MAP.rows, MAP.cell, { d0: MAP.d0 });
-  MAP.buf = new Float32Array(MAP.cols * MAP.rows);
-  // Edge window: the field thins to nothing at the canvas edge, so it has no rim.
-  MAP.win = new Float32Array(MAP.cols * MAP.rows);
-  const ex = MAP.cols * 0.14, ey = MAP.rows * 0.16;
-  for (let j = 0; j < MAP.rows; j += 1) for (let i = 0; i < MAP.cols; i += 1) {
-    const u = Math.min(1, Math.min(i, MAP.cols - 1 - i) / ex), q = Math.min(1, Math.min(j, MAP.rows - 1 - j) / ey);
-    MAP.win[j * MAP.cols + i] = u * u * (3 - 2 * u) * q * q * (3 - 2 * q);
-  }
-  MAP.off = document.createElement("canvas");
-  MAP.off.width = MAP.cols; MAP.off.height = MAP.rows;
-  MAP.img = MAP.off.getContext("2d").createImageData(MAP.cols, MAP.rows);
+  MAP.grid = prepareGrid(MAP.src, MAP.cols, MAP.rows, MAP.cell, { d0: MAP.d0, reuse: MAP.grid });
 }
 
 function paintField() {
