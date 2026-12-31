@@ -102,7 +102,7 @@ class WeaveView {
     this.geom = { cx: 0, cy: 0, R: 1, w: 0, h: 0 };
     this.screen = new Map();
     this.mix = 1; // how far the current move has settled, for blending depth and focus emphasis
-    this.handle = scene(canvas, { frame: (ctx, info) => this.frame(ctx, info) });
+    this.handle = scene(canvas, { calm: mode === "glyph", frame: (ctx, info) => this.frame(ctx, info) });
     VIEWS.add(this);
     if (mode !== "glyph") this.bindPointer();
   }

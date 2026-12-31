@@ -129,9 +129,10 @@ python3 -m http.server 8000
 
 The site has no boxes to fill in. A page is a `<main id="main">` of headings, paragraphs and `<canvas>` figures on
 the shared shell (thread nav, coda, `theme.js`, `loom.js`). A figure registers with `scene(canvas, { frame })` from
-`loom.js` and draws its settled state when motion is reduced. The pure parts, `loom-core.js`, `harmonic-math.js` and
-`weave-math.js`, are tested in Node like the modules. A new page joins the weave with one entry and its threads in
-`site/assets/weave-graph.js`; a test fails until it does.
+`loom.js` and draws its settled state when motion is reduced. Return `false` from `frame()` once the next frame would
+look the same, and the figure rests until `invalidate()`; set `calm: true` for one that moves slowly enough for half
+rate. The pure parts, `loom-core.js`, `harmonic-math.js` and `weave-math.js`, are tested in Node like the modules. A
+new page joins the weave with one entry and its threads in `site/assets/weave-graph.js`; a test fails until it does.
 
 Pushes to `main` publish the site with GitHub Pages ([`.github/workflows/pages.yml`](.github/workflows/pages.yml)).
 

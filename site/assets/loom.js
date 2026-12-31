@@ -13,12 +13,16 @@
 //   4. Scenes. Every live figure on the site registers here and shares one
 //      animation frame, one palette and one motion policy.
 //
+// Pace: nothing is drawn that would look the same. Frames are capped on fast
+// displays, the medium runs at half rate while it is at rest, and a figure
+// that has settled stops drawing until something changes (see scene()).
+//
 // Bounds: text stays text (masks never touch the DOM), nothing hides under
 // prefers-reduced-motion or print, the medium is aria-hidden and never takes
 // a pointer event, and a failsafe in theme.js shows the page if this file
 // fails to load.
 
-import { TIDE_HUE, oklchToRgb, LOOM, TAU, clamp, clamp01, smooth, partialAmps, threadDisplacement, rippleAt, rectReach, frontSpeed, unfoldProgress, frontOrigin, palette, threadGap } from "./loom-core.js";
+import { TIDE_HUE, oklchToRgb, LOOM, PACE, TAU, clamp, clamp01, smooth, partialAmps, rippleAt, bandSpan, mediumScale, rectReach, frontSpeed, unfoldProgress, frontOrigin, palette, threadGap } from "./loom-core.js";
 import { glyphBit, fontCode, encodeFontTable, GLYPH_COLS, GLYPH_ROWS, GLYPH_ADVANCE } from "../../src/glyph-font.js";
 import { attention } from "../../src/reading-weave.js";
 
@@ -49,6 +53,9 @@ const S = {
   vw: window.innerWidth,
   vh: window.innerHeight,
   dpr: Math.min(2, window.devicePixelRatio || 1),
+  mdpr: 1,       // backing scale of the medium
+  sx: window.scrollX, // page scroll, kept from scroll events: reading it mid-frame can force a layout
+  sy: window.scrollY,
   pointer: null, // { x, y, t } in viewport px
   speed: 0,      // pointer speed, [0, 1]
   jerk: 0,       // pointer jerk, [0, 1]
@@ -69,6 +76,7 @@ export const currentPalette = () => pal;
 const repaint = new Set();
 function refreshPalette() {
   pal = palette(S.hue, isLight());
+  mediumAt = -Infinity;
   for (const s of scenes) s.dirty = true;
   for (const fn of repaint) fn(pal);
   kick();
@@ -101,13 +109,19 @@ medium.setAttribute("aria-hidden", "true");
 // The one fixed layer on the site. It is the viewport itself, not a box on the page.
 medium.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;z-index:-1;pointer-events:none;display:block";
 const mctx = medium.getContext("2d");
+let mediumAt = -Infinity; // when the medium was last drawn, ms
+let mediumSy = NaN;       // and at which scroll position
 
 function sizeMedium() {
   S.vw = window.innerWidth;
   S.vh = window.innerHeight;
   S.dpr = Math.min(2, window.devicePixelRatio || 1);
-  medium.width = Math.round(S.vw * S.dpr);
-  medium.height = Math.round(S.vh * S.dpr);
+  S.sx = window.scrollX;
+  S.sy = window.scrollY;
+  S.mdpr = mediumScale(S.vw, S.vh, S.dpr);
+  medium.width = Math.round(S.vw * S.mdpr);
+  medium.height = Math.round(S.vh * S.mdpr);
+  mediumAt = -Infinity;
 }
 
 /** Add a ripple at viewport point (x, y). amp ~ 1 for an event, ~0.3 for a gesture. */
@@ -127,10 +141,13 @@ export function ripple(x, y, amp = 1, opts = {}) {
 
 const xSin = []; // cached sin(nπu) per sample column
 let xSamples = [];
+let xd = new Float64Array(0), xy = new Float64Array(0); // this thread's displacement and height per sample
 function cacheColumns() {
   const step = Math.max(9, S.vw / 110);
   xSamples = [];
   for (let x = 0; x <= S.vw + step; x += step) xSamples.push(Math.min(x, S.vw));
+  xd = new Float64Array(xSamples.length);
+  xy = new Float64Array(xSamples.length);
   xSin.length = 0;
   for (let k = 1; k <= LOOM.HARMONICS; k += 1) xSin.push(xSamples.map((x) => Math.sin((k * Math.PI * x) / Math.max(1, S.vw))));
 }
@@ -138,80 +155,125 @@ function cacheColumns() {
 let lastAmps = partialAmps(0);
 export const mediumState = () => ({ t: tSession(), amps: lastAmps.slice(), f1: LOOM.F1, gap: threadGap(S.vh), threads: Math.ceil(S.vh / threadGap(S.vh)) });
 
+/** Does the medium need this frame? At rest it drifts under a pixel a frame, so half rate shows no less. */
+function mediumDue(nowMs) {
+  return S.ripples.length > 0 || genesis !== null || S.genesis < 1 || S.drive !== null || S.sy !== mediumSy
+    || nowMs - mediumAt >= PACE.CALM_MS;
+}
+
+/**
+ * Stroke the part of the current thread on one side of its rest line, crest
+ * (up) or trough, split exactly at the zero crossings.
+ */
+function strokeSide(up) {
+  const n = xSamples.length;
+  mctx.beginPath();
+  let on = (xd[0] >= 0) === up;
+  if (on) mctx.moveTo(xSamples[0], xy[0]);
+  for (let xi = 1; xi < n; xi += 1) {
+    const here = (xd[xi] >= 0) === up;
+    if (here !== on) {
+      const u = xd[xi - 1] / (xd[xi - 1] - xd[xi]);
+      const cx = xSamples[xi - 1] + (xSamples[xi] - xSamples[xi - 1]) * u, cy = xy[xi - 1] + (xy[xi] - xy[xi - 1]) * u;
+      if (on) mctx.lineTo(cx, cy); else mctx.moveTo(cx, cy);
+    }
+    if (here) mctx.lineTo(xSamples[xi], xy[xi]);
+    on = here;
+  }
+  mctx.stroke();
+}
+
+/** Add the samples of the current thread that lie in [x0, x1] to a ripple's glow. */
+function addGlow(path, x0, x1) {
+  const step = xSamples[1] - xSamples[0], last = xSamples.length - 1;
+  const from = Math.max(0, Math.floor(x0 / step)), to = Math.min(last, Math.ceil(x1 / step));
+  if (to <= from) return;
+  path.moveTo(xSamples[from], xy[from]);
+  for (let xi = from + 1; xi <= to; xi += 1) path.lineTo(xSamples[xi], xy[xi]);
+}
+
+const threadC = new Float64Array(LOOM.HARMONICS);
+
 function drawMedium(nowMs) {
   const W = S.vw, H = S.vh;
-  mctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
+  mediumAt = nowMs;
+  mediumSy = S.sy;
+  mctx.setTransform(S.mdpr, 0, 0, S.mdpr, 0, 0);
   mctx.clearRect(0, 0, W, H);
   const t = tSession();
   const energy = clamp01(Math.max(attention.restless || 0, S.energyHold, S.scroll * 0.6, S.speed * 0.35));
   const amps = S.drive || partialAmps(t, energy);
   lastAmps = amps;
   const gap = threadGap(H);
-  const par = window.scrollY * 0.22;
+  const par = S.sy * 0.22;
   const base = Math.floor(par / gap);
   const offset = par - base * gap;
   const ampPx = gap * 0.55 * S.genesis;
   const n = Math.ceil(H / gap) + 2;
-  const live = S.ripples.filter((r) => (nowMs - r.t0) / 1000 < LOOM.RIPPLE_LIFE);
-  S.ripples = live;
-  const sx = window.scrollX, sy = window.scrollY;
-  const paths = [];
-  const C = new Array(LOOM.HARMONICS);
+  const step = xSamples[1] - xSamples[0], last = xSamples.length - 1;
+  S.ripples = S.ripples.filter((r) => (nowMs - r.t0) / 1000 < LOOM.RIPPLE_LIFE);
+  // Each live ripple, with the band its displacement reaches and the narrower one its glow lights.
+  const rings = [];
+  for (const r of S.ripples) {
+    const age = (nowMs - r.t0) / 1000;
+    if (age < 0) continue;
+    const R = r.speed * age, fade = (1 - age / LOOM.RIPPLE_LIFE) * Math.min(1, r.amp);
+    rings.push({ r, age, R, fade, cx: r.x - S.sx, cy: r.y - S.sy, glow: age > 0 && fade > 0.01 ? new Path2D() : null });
+  }
+  mctx.lineWidth = 1;
   for (let j = -1; j < n; j += 1) {
     const y0 = j * gap - offset + gap * 0.5;
     const i = j + base;
     let motion = 0;
     for (let k = 1; k <= LOOM.HARMONICS; k += 1) {
-      C[k - 1] = amps[k - 1] * Math.cos(TAU * LOOM.F1 * k * t + k * i * LOOM.THREAD_PHASE);
-      motion += Math.abs(C[k - 1]);
+      const c = amps[k - 1] * Math.cos(TAU * LOOM.F1 * k * t + k * i * LOOM.THREAD_PHASE);
+      threadC[k - 1] = c;
+      motion += Math.abs(c);
     }
-    // A thread is drawn in two colours: crest where it rides above its rest
-    // line, trough where it dips below, split exactly at the zero crossing.
-    const up = new Path2D(), down = new Path2D();
-    let prev = null;
-    for (let xi = 0; xi < xSamples.length; xi += 1) {
-      const x = xSamples[xi];
+    for (let xi = 0; xi <= last; xi += 1) {
       let d = 0;
-      for (let k = 0; k < LOOM.HARMONICS; k += 1) d += xSin[k][xi] * C[k];
-      let y = y0 + d * ampPx;
-      for (const r of live) {
-        const age = (nowMs - r.t0) / 1000;
-        const dist = Math.hypot(x - (r.x - sx), y0 - (r.y - sy));
-        y += rippleAt(dist, age, r.speed, r.amp, r.width) * gap * 0.9;
-      }
-      if (!prev) { (d >= 0 ? up : down).moveTo(x, y); }
-      else if ((prev.d >= 0) === (d >= 0)) { (d >= 0 ? up : down).lineTo(x, y); }
-      else {
-        const u = prev.d / (prev.d - d);
-        const cx0 = prev.x + (x - prev.x) * u, cy0 = prev.y + (y - prev.y) * u;
-        (prev.d >= 0 ? up : down).lineTo(cx0, cy0);
-        (d >= 0 ? up : down).moveTo(cx0, cy0);
-        (d >= 0 ? up : down).lineTo(x, y);
-      }
-      prev = { x, y, d };
+      for (let k = 0; k < LOOM.HARMONICS; k += 1) d += xSin[k][xi] * threadC[k];
+      xd[xi] = d;
+      xy[xi] = y0 + d * ampPx;
     }
-    paths.push(up, down);
+    // A ripple moves only the samples its ring is passing, on either side of its centre.
+    for (const g of rings) {
+      const dy = y0 - g.cy, reach = g.r.width * 3;
+      const span = bandSpan(dy, g.R - reach, g.R + reach);
+      if (!span) continue;
+      const lift = (x0, x1) => {
+        const to = Math.min(last, Math.floor(x1 / step) + 1);
+        for (let xi = Math.max(0, Math.ceil(x0 / step)); xi <= to; xi += 1) {
+          const dx = xSamples[xi] - g.cx;
+          xy[xi] += rippleAt(Math.sqrt(dx * dx + dy * dy), g.age, g.r.speed, g.r.amp, g.r.width) * gap * 0.9;
+        }
+      };
+      if (span.from > step) { lift(g.cx - span.to, g.cx - span.from); lift(g.cx + span.from, g.cx + span.to); }
+      else lift(g.cx - span.to, g.cx + span.to);
+    }
+    // A thread is drawn in two colours: crest where it rides above its rest line, trough where it dips below.
     const alpha = (pal.light ? 0.16 : 0.12) * (0.55 + 0.45 * Math.min(1.6, motion)) * (0.35 + 0.65 * S.genesis);
-    mctx.lineWidth = 1;
-    mctx.strokeStyle = pal.crest(alpha); mctx.stroke(up);
-    mctx.strokeStyle = pal.trough(alpha * 0.9); mctx.stroke(down);
+    mctx.strokeStyle = pal.crest(alpha); strokeSide(true);
+    mctx.strokeStyle = pal.trough(alpha * 0.9); strokeSide(false);
+    // Collect the lit part of this thread for each ripple whose ring crosses it.
+    for (const g of rings) {
+      if (!g.glow) continue;
+      const span = bandSpan(y0 - g.cy, g.R - g.r.width * 2 - gap, g.R + g.r.width * 2 + gap);
+      if (!span) continue;
+      if (span.from > step * 2) { addGlow(g.glow, g.cx - span.to, g.cx - span.from); addGlow(g.glow, g.cx + span.from, g.cx + span.to); }
+      else addGlow(g.glow, g.cx - span.to, g.cx + span.to);
+    }
   }
-  // Each ripple glows along its own ring, so a front is visible where it is.
-  for (const r of live) {
-    const age = (nowMs - r.t0) / 1000;
-    if (age <= 0) continue;
-    const R = r.speed * age;
-    const fade = (1 - age / LOOM.RIPPLE_LIFE) * Math.min(1, r.amp);
-    if (fade <= 0.01) continue;
-    const cx = r.x - sx, cy = r.y - sy;
-    const outer = R + r.width * 2;
-    const g = mctx.createRadialGradient(cx, cy, Math.max(0, R - r.width * 2), cx, cy, outer);
+  // Each ripple glows along its own ring, so a front is visible where it is. One stroke a ripple.
+  mctx.lineWidth = 1.2;
+  for (const { r, R, fade, cx, cy, glow } of rings) {
+    if (!glow) continue;
+    const g = mctx.createRadialGradient(cx, cy, Math.max(0, R - r.width * 2), cx, cy, R + r.width * 2);
     g.addColorStop(0, pal.crest(0));
     g.addColorStop(0.5, pal.crest((pal.light ? 0.55 : 0.5) * fade));
     g.addColorStop(1, pal.crest(0));
     mctx.strokeStyle = g;
-    mctx.lineWidth = 1.2;
-    for (const p of paths) mctx.stroke(p);
+    mctx.stroke(glow);
   }
 }
 
@@ -223,12 +285,14 @@ function initTelemetry() {
   let lastY = window.scrollY, lastT = performance.now();
   window.addEventListener("scroll", () => {
     const t = performance.now();
+    S.sx = window.scrollX;
+    S.sy = window.scrollY;
     const dt = Math.max(1, t - lastT) / 1000;
-    const dy = window.scrollY - lastY;
+    const dy = S.sy - lastY;
     if (dy) S.scrollDir = Math.sign(dy);
     const v = Math.abs(dy) / dt / Math.max(1, S.vh);
     S.scroll = clamp01(S.scroll * 0.6 + clamp01(v / 2.4) * 0.4);
-    lastY = window.scrollY; lastT = t;
+    lastY = S.sy; lastT = t;
     kick();
   }, { passive: true });
   let pvx = 0, pvy = 0, travelled = 0;
@@ -365,7 +429,7 @@ function startFront(origin, els, opts = {}) {
   const r = ripple(origin.x, origin.y, opts.amp ?? 0.8, { front: true, width: Math.hypot(S.vw, S.vh) * LOOM.FRONT_EDGE * 0.5 });
   if (!r) { els.forEach(finishUnit); return; }
   if (opts.delay) r.t0 += opts.delay;
-  for (const el of els) { const u = units.get(el); if (u) { u.front = r; u.hold = false; u.start = performance.now(); } }
+  for (const el of els) { const u = units.get(el); if (u) { u.front = r; u.hold = false; u.start = performance.now(); el.setAttribute("data-u", "front"); } }
 }
 
 function updateUnfold(nowMs) {
@@ -387,8 +451,8 @@ function updateUnfold(nowMs) {
   for (const [el, u, rect] of reads) {
     const f = u.front;
     const radius = Math.max(0, ((nowMs - f.t0) / 1000) * f.speed);
-    const ox = f.x - window.scrollX - rect.left;
-    const oy = f.y - window.scrollY - rect.top;
+    const ox = f.x - S.sx - rect.left;
+    const oy = f.y - S.sy - rect.top;
     const reach = rectReach(ox, oy, { left: 0, top: 0, width: rect.width, height: rect.height });
     const prog = unfoldProgress(radius, reach, edge);
     if (prog >= 1 || nowMs - u.start > 9000 || rect.width === 0) { finishUnit(el); continue; }
@@ -475,7 +539,7 @@ function drawGenesis(nowMs) {
   const g = genesis;
   if (!g) return;
   const t = (nowMs - g.start) / 1000;
-  const sx = window.scrollX, sy = window.scrollY;
+  const sx = S.sx, sy = S.sy;
   const arrive = 0.55 + 0.22 + g.dur;
   if (t >= arrive && !g.front) {
     const origin = { x: g.rect.left - sx + Math.min(g.rect.width, S.vw) * 0.04, y: g.rect.top - sy + g.rect.height / 2 };
@@ -485,7 +549,7 @@ function drawGenesis(nowMs) {
   const edge = Math.hypot(S.vw, S.vh) * LOOM.FRONT_EDGE;
   const R = g.front ? ((nowMs - g.front.t0) / 1000) * g.front.speed : -1;
   let alive = 0;
-  mctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
+  mctx.setTransform(S.mdpr, 0, 0, S.mdpr, 0, 0);
   for (let i = 0; i < g.parts.length; i += 1) {
     const p = g.parts[i];
     if (t < p.delay - 0.2) { alive += 1; continue; }
@@ -508,14 +572,18 @@ function drawGenesis(nowMs) {
 /* ------------------------------------------------------------------ */
 
 const scenes = [];
+const sceneOf = new WeakMap(); // canvas → scene
 const sceneIO = "IntersectionObserver" in window
   ? new IntersectionObserver((entries) => {
-      for (const e of entries) { const s = scenes.find((x) => x.canvas === e.target); if (s) { s.visible = e.isIntersecting; if (s.visible) { s.dirty = true; kick(); } } }
+      for (const e of entries) { const s = sceneOf.get(e.target); if (s) { s.visible = e.isIntersecting; if (s.visible) { s.dirty = true; kick(); } } }
     }, { rootMargin: "12% 0px" })
   : null;
 const sceneRO = typeof ResizeObserver === "function"
-  ? new ResizeObserver((entries) => { for (const e of entries) { const s = scenes.find((x) => x.canvas === e.target); if (s) s.dirty = true; } kick(); })
+  ? new ResizeObserver((entries) => { for (const e of entries) { const s = sceneOf.get(e.target); if (s) { measureScene(s); s.dirty = true; } } kick(); })
   : null;
+
+/** Size on the page, kept so a frame never has to ask the layout for it. */
+function measureScene(s) { s.w = s.canvas.clientWidth; s.h = s.canvas.clientHeight; }
 
 /**
  * Register a live figure. `impl.frame(ctx, info)` draws in CSS pixels.
@@ -523,13 +591,18 @@ const sceneRO = typeof ResizeObserver === "function"
  * `t` is seconds since the figure first came into view, so a figure can draw
  * itself in. Under reduced motion `t` is large and frame runs only when
  * something changed, so draw the settled state.
+ * Two ways to draw less: set `impl.calm` for a figure that moves slowly enough
+ * for half rate, and return false from frame() once the next frame would look
+ * the same. A settled figure rests until invalidate(), a resize, a new palette
+ * or its return to view.
  * Returns { invalidate() } to ask for a redraw after input.
  */
 export function scene(canvas, impl) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return { invalidate() {} };
-  const s = { canvas, ctx, impl, visible: !sceneIO, dirty: true, born: null, w: 0, h: 0 };
+  const s = { canvas, ctx, impl, visible: !sceneIO, dirty: true, born: null, last: null, rest: false, w: 0, h: 0 };
   scenes.push(s);
+  sceneOf.set(canvas, s);
   sceneIO?.observe(canvas);
   sceneRO?.observe(canvas);
   kick();
@@ -544,25 +617,35 @@ function awaitingFront(el) {
   return false;
 }
 
-function runScenes(nowMs, dt) {
+function runScenes(nowMs, mediumRested) {
   const red = reduced();
   for (const s of scenes) {
-    if (!s.visible) continue;
+    if (!s.visible) { s.last = null; continue; }
+    if ((red || s.rest) && !s.dirty) continue;
+    if (s.impl.calm && !s.dirty && s.last != null) {
+      const since = nowMs - s.last;
+      if (since < PACE.CALM_MS) continue;
+      // Take turns with the resting medium, so the two do not land on the same frame.
+      if (mediumRested && since < PACE.CALM_MS * 1.6) continue;
+    }
     if (awaitingFront(s.canvas)) continue; // the front has not reached it yet
-    if (red && !s.dirty) continue;
-    const cw = s.canvas.clientWidth, ch = s.canvas.clientHeight;
+    if (!sceneRO || !s.w) measureScene(s);
+    const cw = s.w, ch = s.h;
     if (cw < 2 || ch < 2) continue;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const dpr = S.dpr;
     const W = Math.round(cw * dpr), H = Math.round(ch * dpr);
     if (s.canvas.width !== W || s.canvas.height !== H) { s.canvas.width = W; s.canvas.height = H; }
     if (s.born == null) s.born = nowMs;
     s.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // Time since this figure last drew. One that is just waking starts with an ordinary frame.
+    const dt = s.last == null || s.rest ? 1 / 60 : Math.min(0.1, (nowMs - s.last) / 1000);
     const info = {
       t: red ? 600 : (nowMs - s.born) / 1000, dt: red ? 0 : dt, w: cw, h: ch, pal, reduced: red, dirty: s.dirty,
       energy: clamp01(Math.max(attention.restless || 0, S.speed * 0.5, S.scroll * 0.6)), somatic: somatic(),
     };
     s.dirty = false;
-    try { s.impl.frame(s.ctx, info); } catch (e) { console.error("loom scene", e); s.visible = false; }
+    s.last = nowMs;
+    try { s.rest = s.impl.frame(s.ctx, info) === false; } catch (e) { console.error("loom scene", e); s.visible = false; }
   }
 }
 
@@ -570,6 +653,10 @@ function runScenes(nowMs, dt) {
 /* ------------------------------------------------------------------ */
 /* Glyphs: a small live figure for each place a line leads to          */
 /* ------------------------------------------------------------------ */
+
+const wheels = {};
+/** 36 hues round the circle, converted once per theme. */
+const hueWheel = (light) => (wheels[light] ??= Array.from({ length: 36 }, (_, k) => { const [r, g, b] = oklchToRgb(light ? 0.6 : 0.8, 0.12, k * 10); return `rgb(${r} ${g} ${b} / 0.8)`; }));
 
 const GLYPHS = {
   chord(c, t, w, h, p) {
@@ -605,7 +692,7 @@ const GLYPHS = {
   },
   mixer(c, t, w, h, p) {
     const cx = w / 2, cy = h / 2, r = Math.min(w, h) * 0.36;
-    for (let k = 0; k < 36; k += 1) { const [r, g, b] = oklchToRgb(p.light ? 0.6 : 0.8, 0.12, k * 10); c.strokeStyle = `rgb(${r} ${g} ${b} / 0.8)`; c.beginPath(); c.arc(cx, cy, r, (k / 36) * TAU, ((k + 1) / 36) * TAU); c.stroke(); }
+    for (let k = 0; k < 36; k += 1) { c.strokeStyle = hueWheel(p.light)[k]; c.beginPath(); c.arc(cx, cy, r, (k / 36) * TAU, ((k + 1) / 36) * TAU); c.stroke(); }
     const a = Math.sin(t * 0.7) * 0.5;
     c.fillStyle = p.voice(0, 1); c.beginPath(); c.arc(cx + Math.cos(a) * r * 0.6, cy + Math.sin(a) * r * 0.6, 3.5, 0, TAU); c.fill();
   },
@@ -691,7 +778,7 @@ function initGlyphs() {
   for (const canvas of document.querySelectorAll("canvas[data-glyph]")) {
     const draw = GLYPHS[canvas.dataset.glyph];
     if (!draw) continue;
-    scene(canvas, { frame(ctx, { t, w, h, pal: p, reduced: still }) { ctx.clearRect(0, 0, w, h); ctx.lineCap = "round"; draw(ctx, still ? 2 : t, w, h, p); } });
+    scene(canvas, { calm: true, frame(ctx, { t, w, h, pal: p, reduced: still }) { ctx.clearRect(0, 0, w, h); ctx.lineCap = "round"; draw(ctx, still ? 2 : t, w, h, p); } });
   }
 }
 
@@ -708,17 +795,22 @@ export function onPalette(fn) { repaint.add(fn); return () => repaint.delete(fn)
 let raf = 0, last = 0;
 function frame(nowMs) {
   raf = 0;
+  const red = reduced();
+  if (!red && last && nowMs - last < PACE.FRAME_MS) { raf = requestAnimationFrame(frame); return; }
   const dt = last ? Math.min(0.1, (nowMs - last) / 1000) : 1 / 60;
   last = nowMs;
-  const red = reduced();
   if (!red) {
     decayTelemetry(dt);
     S.genesis = Math.min(1, S.genesis + dt / (returning ? 0.6 : 1.8));
   } else S.genesis = 1;
   updateUnfold(nowMs);
-  drawMedium(nowMs);
-  drawGenesis(nowMs);
-  runScenes(nowMs, dt);
+  let mediumRested = false; // drawn this frame, but only because its slow turn came
+  if (red || mediumDue(nowMs)) {
+    mediumRested = !red && !S.ripples.length && S.sy === mediumSy;
+    drawMedium(nowMs);
+    drawGenesis(nowMs);
+  }
+  runScenes(nowMs, mediumRested);
   for (const fn of hooks) { try { fn(nowMs, dt); } catch (e) { console.error("loom hook", e); } }
   if (!red && !document.hidden) raf = requestAnimationFrame(frame);
 }
