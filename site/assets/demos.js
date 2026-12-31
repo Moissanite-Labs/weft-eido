@@ -59,7 +59,9 @@ export function mountMixerDemo(host, { presets = MIXER_PRESETS, weights = [0.5, 
     chip.style.color = p.bg;
     chip.style.borderRadius = `${v.rounding}rem`;
     out.textContent = `weights  ${w.map((x, i) => `${names[i]} ${x.toFixed(2)}`).join("  ")}\nrounding ${v.rounding.toFixed(3)}  density ${v.density.toFixed(3)}\nhue      ${v.hue.toFixed(3)}  contrast ${v.contrast.toFixed(3)}`;
-    onChange?.(w, v);
+    // onChange is a notice, not a gate: a throw from it must not strand
+    // the mount or report a blend that applied as a failure.
+    try { onChange?.(w, v); } catch { /* notice only */ }
   };
   pad = mountSimplexPad(padHost, { labels: names, weights, hues: names.map((n) => presets[n].hue), onChange: apply });
   apply(pad.get());
