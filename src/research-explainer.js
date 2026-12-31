@@ -231,6 +231,24 @@ export function mountResearchExplainer(root, config) {
     throw new Error(`research explainer names need fixing: ${[...nameGaps].join("; ")}`);
   }
   let state = config.initialState;
+  // The controls on the page are the starting values a reader sees. Feed
+  // them through the same functions a press or a move uses, before any
+  // handler is registered and before the first render, so the state, the
+  // sliders, and the active segment button agree from the start. A group
+  // with no active button makes no call. If several buttons in one group
+  // carry the active mark, the last one wins.
+  for (const group of root.querySelectorAll("[data-segment-group]")) {
+    for (const button of group.querySelectorAll("button[data-segment]")) {
+      if (button.classList?.contains("is-active")) {
+        state =
+          config.segment?.(state, group.dataset.segmentGroup, button.dataset.segment, root) ??
+          state;
+      }
+    }
+  }
+  for (const input of root.querySelectorAll("input[data-range]")) {
+    state = config.range?.(state, input.dataset.range, Number(input.value), root) ?? state;
+  }
   const disposers = [];
   const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   const frames = [];
