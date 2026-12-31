@@ -603,17 +603,32 @@ function fillPanel(root, id, view, { onGo }) {
 /* Leaving for a place                                                 */
 /* ------------------------------------------------------------------ */
 
-function leaveFor(id, point) {
+function leaveFor(id, point, view) {
   const n = G.byId.get(id);
   const url = urlOf(n);
   if (!url) return;
-  // The next page's first front, and its iris, open from where the place was.
-  if (point) session("eido-origin", JSON.stringify({ x: point.x / window.innerWidth, y: point.y / window.innerHeight }));
   const samePage = pathKey(url) === pathKey(new URL(location.href));
   if (samePage) {
-    closeWeave(() => { if (url.hash) location.hash = url.hash; });
+    // The page stays, so the dive has to be undone here: no unload will do it.
+    const land = () => {
+      view.dive = null;
+      if (view.mode === "inline") {
+        // The swollen place shrinks back into the stage by growing the weave out of it again.
+        const r = view.canvas.getBoundingClientRect();
+        const o = point ? { x: point.x - r.left, y: point.y - r.top } : null;
+        if (o) view.startBloom(o, { r0: 14 });
+      }
+      view.invalidate();
+      if (!url.hash) return;
+      if (location.hash === url.hash) document.getElementById(decodeURIComponent(url.hash.slice(1)))?.scrollIntoView();
+      else location.hash = url.hash;
+    };
+    if (dialog?.open) closeWeave(land);
+    else land();
     return;
   }
+  // The next page's first front, and its iris, open from where the place was.
+  if (point) session("eido-origin", JSON.stringify({ x: point.x / window.innerWidth, y: point.y / window.innerHeight }));
   location.assign(url.href);
 }
 
@@ -653,7 +668,7 @@ function buildDialog() {
     const n = G.byId.get(id);
     if (!urlOf(n) || id === HERE) return;
     if (pt) ripple(pt.x, pt.y, 1);
-    full.startDive(id, () => leaveFor(id, pt));
+    full.startDive(id, () => leaveFor(id, pt, full));
   };
   fillPanel(panel, full.focus, full, { onGo: (u) => go(u) });
   dialog.querySelector('[data-w="close"]').addEventListener("click", () => closeWeave());
@@ -662,6 +677,7 @@ function buildDialog() {
   dialog.addEventListener("close", () => {
     dialog.classList.remove("closing");
     full.bloom = null;
+    full.dive = null;
     document.documentElement.classList.remove("weave-is-open");
   });
   dialog.addEventListener("keydown", (ev) => {
@@ -723,6 +739,7 @@ export function openWeave(focus = HERE || "home", { origin = null, r0 = 14 } = {
     dialog.dispatchEvent(new Event("weave-open"));
   }
   full.history = [];
+  full.dive = null;
   if (full.focus !== focus) full.setFocus(focus, { animate: false, record: false });
   else full.onFocus?.(focus);
   const rect = full.canvas.getBoundingClientRect();
@@ -735,7 +752,13 @@ export function openWeave(focus = HERE || "home", { origin = null, r0 = 14 } = {
 
 /** Close the weave, folding back into where it came from. */
 export function closeWeave(then = null) {
-  if (!dialog?.open || dialog.classList.contains("closing")) return;
+  // Already shut: there is nothing to fold, so go straight on.
+  if (!dialog?.open) { then?.(); return; }
+  // Already folding: go on once it has.
+  if (dialog.classList.contains("closing")) {
+    if (then) dialog.addEventListener("close", () => then(), { once: true });
+    return;
+  }
   const rect = full.canvas.getBoundingClientRect();
   const o = dialog._origin || { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
   dialog.classList.add("closing");
@@ -823,7 +846,7 @@ function initInline() {
     if (id !== view.focus) view.setFocus(id);
     if (!urlOf(G.byId.get(id)) || id === HERE) return;
     ripple(pt.x, pt.y, 1);
-    view.startDive(id, () => leaveFor(id, pt));
+    view.startDive(id, () => leaveFor(id, pt, view));
   };
   fillPanel(panel, HERE, view, { onGo: (u) => goInline(u) });
   nav.querySelector('[data-w="expand"]').addEventListener("click", () => {
