@@ -878,7 +878,9 @@ export function setupCondense(data, reading, options = {}) {
 
   // A level picked by the reader (a rung, or the handle): turns condensing back on if it was off.
   function choose(to) {
-    to = clamp(Math.round(to) || 0, 0, top);
+    if (destroyed) return;
+    if (!Number.isInteger(to)) throw new TypeError("setLevel level must be an integer");
+    to = clamp(to, 0, top);
     if (off) ui.setOff(false, false);
     reading.calm?.(to ? SPENT : 0);
     setLevel(to, "chosen");
