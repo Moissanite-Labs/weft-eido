@@ -203,6 +203,33 @@ export function mountResearchExplainer(root, config) {
   const canvas = stages[0];
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("could not acquire a 2D canvas context");
+  // Names are used as written, so a blank name wires a dead control and
+  // a padded name reaches the host with its padding. Reject both at
+  // mount instead of trimming, which would change the name a host
+  // compares against and could collide two names. A space inside a
+  // name is fine. The check runs before anything is registered, so a
+  // failed mount leaves no handlers behind.
+  const nameGaps = new Set();
+  const checkName = (kind, value) => {
+    if (typeof value !== "string" || value.trim() === "") {
+      nameGaps.add(`${kind} name is blank`);
+    } else if (value !== value.trim()) {
+      nameGaps.add(`${kind} name ${JSON.stringify(value)} has leading or trailing space`);
+    }
+  };
+  for (const el of root.querySelectorAll("[data-action]")) checkName("data-action", el.dataset.action);
+  for (const el of root.querySelectorAll("[data-segment-group]")) {
+    checkName("data-segment-group", el.dataset.segmentGroup);
+  }
+  for (const el of root.querySelectorAll("[data-segment]")) checkName("data-segment", el.dataset.segment);
+  for (const el of root.querySelectorAll("[data-range]")) checkName("data-range", el.dataset.range);
+  for (const el of root.querySelectorAll("[data-range-output]")) {
+    checkName("data-range-output", el.dataset.rangeOutput);
+  }
+  for (const el of root.querySelectorAll("[data-kpi]")) checkName("data-kpi", el.dataset.kpi);
+  if (nameGaps.size > 0) {
+    throw new Error(`research explainer names need fixing: ${[...nameGaps].join("; ")}`);
+  }
   let state = config.initialState;
   const disposers = [];
   const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
