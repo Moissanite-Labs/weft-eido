@@ -330,16 +330,39 @@ export function extractSections(root, options) {
  * request itself, so a page that may lack the file can inline it instead. With
  * `optional: false` the promise rejects instead of resolving to null.
  */
-export async function loadCondensed(source, { optional = true } = {}) {
+export async function loadCondensed(source, options) {
+  // A wrong call shape is a wiring mistake, not a missing file. It rejects
+  // with the option named, whether or not the load itself is optional.
+  if (options !== undefined) {
+    const proto = options !== null && typeof options === "object" ? Object.getPrototypeOf(options) : undefined;
+    if (proto !== Object.prototype && proto !== null) throw new TypeError("options must be a plain object");
+    for (const key of Object.keys(options)) {
+      if (key !== "optional") throw new TypeError(`unknown option: ${key}`);
+    }
+    if (options.optional !== undefined && typeof options.optional !== "boolean") {
+      throw new TypeError("optional must be a boolean");
+    }
+  }
+  const optional = options?.optional ?? true;
+  const fromElement = source !== null && typeof source === "object" && "textContent" in source;
+  if (source !== undefined && source !== null &&
+      !(typeof source === "string" && source.trim()) &&
+      !(typeof URL !== "undefined" && source instanceof URL) &&
+      !(fromElement && typeof source.textContent === "string")) {
+    throw new TypeError("source must be a non-empty string, a URL, or an element holding JSON");
+  }
   try {
     let data;
-    if (source && typeof source === "object" && "textContent" in source) data = JSON.parse(source.textContent);
+    if (fromElement) data = JSON.parse(source.textContent);
     else {
       const r = await fetch(source ?? new URL("condensed.json", location.href));
       if (!r.ok) throw new Error(`condensed data: ${r.status} ${r.statusText}`);
       data = await r.json();
     }
-    if (!data || typeof data.blocks !== "object") throw new Error("condensed data has no blocks");
+    if (!data || typeof data !== "object" || Array.isArray(data) ||
+        !data.blocks || typeof data.blocks !== "object" || Array.isArray(data.blocks)) {
+      throw new Error("condensed data has no blocks");
+    }
     return data;
   } catch (err) {
     if (optional) return null;
