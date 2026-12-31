@@ -47,9 +47,17 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
 /* ---------------------------------------------------------------- pure */
 
+// The text helpers take strings. A missing text coerced to the word "null"
+// would hash as that word and match a real passage, so a non-string throws
+// here with the function named.
+function checkText(value, name) {
+  if (typeof value !== "string") throw new TypeError(`${name} text must be a string`);
+  return value;
+}
+
 /** Collapse runs of whitespace to one space and trim: what is hashed. */
 export function normalizeText(s) {
-  return String(s).replace(/\s+/g, " ").trim();
+  return checkText(s, "normalizeText").replace(/\s+/g, " ").trim();
 }
 
 /**
@@ -57,7 +65,7 @@ export function normalizeText(s) {
  * Hashing is over UTF-16 code units, so it matches `String.prototype.charCodeAt`.
  */
 export function hashText(s) {
-  const t = normalizeText(s);
+  const t = normalizeText(checkText(s, "hashText"));
   let h = 0x811c9dc5;
   for (let i = 0; i < t.length; i++) {
     h ^= t.charCodeAt(i);
@@ -68,7 +76,7 @@ export function hashText(s) {
 
 /** Count whitespace-separated words in plain text. */
 export function countWords(text) {
-  return (String(text).match(/\S+/g) || []).length;
+  return (checkText(text, "countWords").match(/\S+/g) || []).length;
 }
 
 /**
@@ -76,7 +84,7 @@ export function countWords(text) {
  * punctuation keeps its own text so it can still match itself.
  */
 export function wordKey(word) {
-  const t = String(word).trim().toLowerCase();
+  const t = checkText(word, "wordKey").trim().toLowerCase();
   return t.replace(/[^\p{L}\p{N}]/gu, "") || t;
 }
 
@@ -85,6 +93,12 @@ export function wordKey(word) {
  * indices. These words stay put while the rest are struck out or written in.
  */
 export function keepers(a, b) {
+  for (const [keys, name] of [[a, "keepers first argument"], [b, "keepers second argument"]]) {
+    if (!Array.isArray(keys)) throw new TypeError(`${name} must be an array of strings`);
+    for (const key of keys) {
+      if (typeof key !== "string") throw new TypeError(`${name} entries must be strings`);
+    }
+  }
   const n = a.length, m = b.length, w = m + 1;
   const dp = new Uint32Array((n + 1) * w);
   for (let i = n - 1; i >= 0; i--)
