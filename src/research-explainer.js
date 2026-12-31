@@ -162,6 +162,49 @@ export function mountResearchExplainer(root, config) {
   const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   const frames = [];
 
+  // A misshapen segment group disagrees with itself in silence: an
+  // empty group never fires, duplicate values move the active mark
+  // with no state change, and two groups with one name show two
+  // answers. Check the shape before registering anything.
+  const segmentGroups = [...root.querySelectorAll("[data-segment-group]")].map((group) => ({
+    group,
+    name: group.dataset.segmentGroup,
+    buttons: [...group.querySelectorAll("button[data-segment]")],
+  }));
+  const segmentGaps = [];
+  const seenNames = new Set();
+  for (const { name, buttons } of segmentGroups) {
+    if (seenNames.has(name)) {
+      const gap = `segment group "${name}" appears more than once`;
+      if (!segmentGaps.includes(gap)) segmentGaps.push(gap);
+    }
+    seenNames.add(name);
+    if (buttons.length === 0) {
+      segmentGaps.push(`segment group "${name}" has no buttons`);
+      continue;
+    }
+    const seenValues = new Set();
+    for (const button of buttons) {
+      const value = button.dataset.segment;
+      if (seenValues.has(value)) {
+        const gap = `segment group "${name}" repeats value "${value}"`;
+        if (!segmentGaps.includes(gap)) segmentGaps.push(gap);
+      }
+      seenValues.add(value);
+    }
+    const active = buttons.filter((button) => button.classList.contains("is-active"));
+    if (active.length !== 1) {
+      segmentGaps.push(`segment group "${name}" starts with ${active.length} active buttons`);
+    } else if (buttons.some(
+      (button) => button.getAttribute("aria-pressed") !== (button === active[0] ? "true" : "false"),
+    )) {
+      segmentGaps.push(`segment group "${name}" has aria-pressed out of step with the active button`);
+    }
+  }
+  if (segmentGaps.length > 0) {
+    throw new Error(`research explainer segment groups are misshapen: ${segmentGaps.join(", ")}`);
+  }
+
   const render = () => {
     const { width, height, ratio } = fitCanvasToDisplaySize(canvas, config.canvasOptions);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
