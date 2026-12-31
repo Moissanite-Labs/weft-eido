@@ -164,3 +164,38 @@ test("pages that import a reading module also link its stylesheet", () => {
     }
   }
 });
+
+test("a display density change re-sizes the medium and wakes resting figures", () => {
+  const loom = fs.readFileSync(path.join(siteDir, "assets", "loom.js"), "utf8");
+  // The watch is a resolution query built from the current density, so it
+  // fires when the density changes even if the CSS size does not.
+  assert.match(loom, /matchMedia\(`\(resolution: \$\{window\.devicePixelRatio\}dppx\)`\)/);
+  const watch = loom.match(/const watchDensity = \(\) => \{[\s\S]*?\n  \};/);
+  assert.ok(watch, "watchDensity is defined in boot()");
+  assert.match(watch[0], /sizeMedium\(\)/, "the medium re-reads the density");
+  assert.match(watch[0], /for \(const s of scenes\) s\.dirty = true;/, "resting figures redraw at the new scale");
+  assert.match(watch[0], /kick\(\)/, "the loop runs even if every figure was resting");
+  assert.match(watch[0], /watchDensity\(\); \/\/ re-arm/, "the query re-arms at the new density");
+  assert.match(loom, /\n  watchDensity\(\);\n/, "the watch starts at boot");
+});
+
+test("the scene wake list names every path that marks a figure dirty", () => {
+  const loom = fs.readFileSync(path.join(siteDir, "assets", "loom.js"), "utf8");
+  const comment = loom.match(/A settled figure rests until one of these wakes it:([\s\S]*?)That is the whole list\./);
+  assert.ok(comment, "scene() states the wake list");
+  const wakes = [
+    ["invalidate()", /return \{ invalidate\(\) \{ s\.dirty = true; kick\(\); \} \};/],
+    ["its own size changing", /new ResizeObserver[\s\S]*?measureScene\(s\); s\.dirty = true;/],
+    ["the window resizing", /window\.addEventListener\("resize"[\s\S]*?for \(const s of scenes\) s\.dirty = true;/],
+    ["a new palette", /function refreshPalette\(\) \{[\s\S]*?for \(const s of scenes\) s\.dirty = true;/],
+    ["return to view", /if \(s\.visible\) \{ s\.dirty = true; kick\(\); \}/],
+    ["reduced motion changing", /reducedMQ\.addEventListener[\s\S]*?for \(const s of scenes\) s\.dirty = true;/],
+    ["the display density changing", /const watchDensity[\s\S]*?for \(const s of scenes\) s\.dirty = true;/],
+  ];
+  for (const [name, code] of wakes) {
+    assert.ok(comment[1].replace(/\n \* /g, " ").includes(name), `the wake list names ${name}`);
+    assert.match(loom, code, `${name} marks the figure dirty`);
+  }
+  // A new dirty marking is a new wake path. It belongs in the list above.
+  assert.equal(loom.match(/s\.dirty = true/g).length, wakes.length);
+});
