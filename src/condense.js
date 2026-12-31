@@ -105,7 +105,36 @@ export function keepers(a, b) {
  * is automatic only up to Concise, Terse and Caveman, and on to TL;DR when the page has
  * sections to fold (`canFold`). ELI5 is never reached this way.
  */
-export function nextLevel(restless, level, sinceMs = Infinity, { canFold = true } = {}) {
+// The ratchet helpers take a score, a level, and boolean options. A string
+// score or level, a fractional level, or a "false" option is a wiring
+// mistake. It throws here with the argument named, instead of coercing, or
+// putting NaN on the panel meter.
+function checkRatchet(restless, level) {
+  if (typeof restless !== "number" || !Number.isFinite(restless)) {
+    throw new TypeError("restless must be a finite number");
+  }
+  if (!Number.isInteger(level) || level < 0 || level >= LEVELS.length) {
+    throw new TypeError(`level must be an integer from 0 to ${LEVELS.length - 1}`);
+  }
+}
+
+function checkRatchetOptions(options, known) {
+  if (options === undefined) return {};
+  const proto = options !== null && typeof options === "object" ? Object.getPrototypeOf(options) : undefined;
+  if (proto !== Object.prototype && proto !== null) throw new TypeError("options must be a plain object");
+  for (const key of Object.keys(options)) {
+    if (!known.includes(key)) throw new TypeError(`unknown option: ${key}`);
+    if (typeof options[key] !== "boolean") throw new TypeError(`${key} must be a boolean`);
+  }
+  return options;
+}
+
+export function nextLevel(restless, level, sinceMs = Infinity, options) {
+  checkRatchet(restless, level);
+  if (typeof sinceMs !== "number" || Number.isNaN(sinceMs)) {
+    throw new TypeError("sinceMs must be a number");
+  }
+  const { canFold = true } = checkRatchetOptions(options, ["canFold"]);
   const max = canFold ? TLDR : 3;
   if (level < max && restless >= STEP_AT[level] && sinceMs > STEP_GAP) return level + 1;
   return null;
@@ -113,6 +142,7 @@ export function nextLevel(restless, level, sinceMs = Infinity, { canFold = true 
 
 /** True when the floating ELI5 button should come looking: still skimming at TL;DR. */
 export function shouldWander(restless, level) {
+  checkRatchet(restless, level);
   return level === TLDR && restless >= WANDER_AT;
 }
 
@@ -120,7 +150,10 @@ export function shouldWander(restless, level) {
  * How full the panel meter is, 0 to 1: progress toward the next squeeze, or at TL;DR toward the
  * ELI5 button coming to find you.
  */
-export function meterFill(restless, level, { canFold = true, off = false, wandering = false, eli5 = true } = {}) {
+export function meterFill(restless, level, options) {
+  checkRatchet(restless, level);
+  const { canFold = true, off = false, wandering = false, eli5 = true } =
+    checkRatchetOptions(options, ["canFold", "off", "wandering", "eli5"]);
   if (off) return 0;
   if (level < 3 || (canFold && level < TLDR)) {
     const base = level ? SPENT : 0;
