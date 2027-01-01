@@ -492,10 +492,12 @@ export async function loadCondensed(source, options) {
 
 /* -------------------------------------------------------------------- DOM */
 
+let condenseLive = false; // only one condense runs at a time: mounts share the passages and the page
+
 /**
  * Start condensing. `data` is the parsed `condensed.json`; `reading` is the handle from
  * `setupReadingWeave({ motion: false, panel: false })`. Returns `{ level, setLevel(n), reset(),
- * destroy() }`, or null when no passage on the page has variants.
+ * destroy() }`, or null when no passage on the page has variants (or a condense is already running).
  *
  * Options (defaults in brackets):
  * - `root` [document]: where to look for the article and its sections.
@@ -623,6 +625,7 @@ function checkCondenseOptions(options) {
 export function setupCondense(data, reading, options) {
   options = checkCondenseOptions(options);
   checkSetupArgs(data, reading);
+  if (condenseLive) return null;
   if (typeof document === "undefined" || !data || typeof data.blocks !== "object" || !reading?.blocks) return null;
   const {
     root: rootOpt = null,
@@ -668,6 +671,7 @@ export function setupCondense(data, reading, options) {
     })
     .filter(Boolean);
   if (!passages.length) return null;
+  condenseLive = true;
   const byEl = new Map(passages.map((p) => [p.el, p]));
 
   // Sections: a heading that condenses with the page, and a summary line (TL;DR, then ELI5).
@@ -1258,6 +1262,7 @@ export function setupCondense(data, reading, options) {
     destroy() {
       if (destroyed) return;
       destroyed = true;
+      condenseLive = false;
       clearInterval(timer);
       clearTimeout(foldTimer);
       cancelAnimationFrame(anchorTimer);
