@@ -196,3 +196,30 @@ test("a step wider than the span fails, a step equal to the span works", () => {
     h2.restore();
   }
 });
+
+test("a step equal to a decimal span works, a wider decimal step fails", () => {
+  const equal = range("toggle", { value: "0.3", min: "0.1", max: "0.3", step: "0.2" });
+  const equalOut = output("toggle");
+  const h = harness({ ranges: [equal], outputs: [equalOut] });
+  try {
+    const handle = mountResearchExplainer(h.root, config());
+    assert.equal(equalOut.textContent, "0.3");
+    equal.value = "0.1";
+    equal.fire("input");
+    assert.equal(equalOut.textContent, "0.1");
+    assert.equal(handle.getState().toggle, 0.1);
+  } finally {
+    h.restore();
+  }
+  const wide = range("wide", { value: "0.1", min: "0.1", max: "0.3", step: "0.21" });
+  const h2 = harness({ ranges: [wide] });
+  try {
+    assert.throws(
+      () => mountResearchExplainer(h2.root, config()),
+      /range "wide" step 0.21 is wider than the span from 0.1 to 0.3/,
+    );
+    assert.equal((wide.listeners.input ?? []).length, 0);
+  } finally {
+    h2.restore();
+  }
+});

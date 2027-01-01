@@ -195,6 +195,12 @@ export function mountResearchExplainer(root, config) {
     const maxText = String(input.max ?? "").trim();
     const min = Number(minText);
     const max = Number(maxText);
+    const span = max - min;
+    // Decimal bounds are not exact in binary. 0.3 - 0.1 is
+    // 0.19999999999999998, so a step equal to the span needs a
+    // tolerance scaled to the size of the numbers involved.
+    const tolerance =
+      Number.EPSILON * Math.max(Math.abs(min), Math.abs(max), span, info.step ?? 0) * 8;
     if (
       !info.any &&
       minText !== "" &&
@@ -202,7 +208,7 @@ export function mountResearchExplainer(root, config) {
       Number.isFinite(min) &&
       Number.isFinite(max) &&
       max > min &&
-      info.step > max - min
+      info.step > span + tolerance
     ) {
       stepGaps.push(
         `range "${name}" step ${info.raw} is wider than the span from ${minText} to ${maxText}`,
