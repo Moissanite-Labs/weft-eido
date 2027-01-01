@@ -14,7 +14,8 @@
     "./reading-weave.css": "./css/reading-weave.css",
     "./condense": "./src/condense.js",
     "./research-explainer": "./src/research-explainer.js",
-    "./condense.css": "./css/condense.css"
+    "./condense.css": "./css/condense.css",
+    "./package.json": "./package.json"
   },
   "files": [
     "src",

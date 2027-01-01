@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { hueDegrees } from "../site/assets/loom-inputs.js";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const js = fs.readFileSync(path.join(repo, "site", "assets", "loom.js"), "utf8");
@@ -52,9 +53,9 @@ function harness(startPref = "system", systemLight = true, opts = {}) {
   const S = { hue: opts.hue ?? 0 };
   const ripple = () => {};
   const { initTheme, setHue, getHue } = new Function(
-    "root", "document", "window", "lightMQ", "refreshPalette", "store", "ripple", "S",
+    "root", "document", "window", "lightMQ", "refreshPalette", "store", "ripple", "S", "hueDegrees",
     `${hueSrc}\n${src}; return { initTheme, setHue, getHue };`,
-  )(root, document, window, lightMQ, refreshPalette, store, ripple, S);
+  )(root, document, window, lightMQ, refreshPalette, store, ripple, S, hueDegrees);
   initTheme();
   const fire = (ev) => handlers.window.storage({ storageArea: localStorage, ...ev });
   const click = () => handlers.document.click({ target: { closest: () => btn } });
