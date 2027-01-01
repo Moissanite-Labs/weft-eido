@@ -22,9 +22,10 @@
 // a pointer event, and a failsafe in theme.js shows the page if this file
 // fails to load.
 
-import { TIDE_HUE, oklchToRgb, LOOM, PACE, TAU, clamp, clamp01, smooth, partialAmps, rippleAt, bandSpan, mediumScale, rectReach, frontSpeed, unfoldProgress, frontOrigin, palette, threadGap } from "./loom-core.js";
+import { TIDE_HUE, oklchToRgb, LOOM, PACE, TAU, clamp, clamp01, smooth, partialAmps, rippleAt, bandSpan, mediumScale, calmWakeDelay, rectReach, frontSpeed, unfoldProgress, frontOrigin, palette, threadGap } from "./loom-core.js";
 import { glyphBit, fontCode, encodeFontTable, GLYPH_COLS, GLYPH_ROWS, GLYPH_ADVANCE } from "../../src/glyph-font.js";
 import { attention } from "../../src/reading-weave.js";
+import { hueDegrees, driveState, rippleSpec, sceneSpec, listenerSpec } from "./loom-inputs.js";
 
 const root = document.documentElement;
 const reducedMQ = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -78,13 +79,13 @@ function refreshPalette() {
   pal = palette(S.hue, isLight());
   mediumAt = -Infinity;
   for (const s of scenes) s.dirty = true;
-  for (const fn of repaint) fn(pal);
+  for (const fn of repaint) { try { fn(pal); } catch (e) { console.error("loom palette listener", e); } }
   kick();
 }
 
 /** Set the site hue in degrees. It is carried to every page for the rest of the visit. */
 export function setHue(deg) {
-  const h = ((Math.round(deg) % 360) + 360) % 360;
+  const h = hueDegrees(deg);
   if (h === S.hue) return;
   S.hue = h;
   root.style.setProperty("--eco-hue", String(h));
@@ -94,7 +95,10 @@ export function setHue(deg) {
 export const getHue = () => S.hue;
 
 /** Let a page feed the medium: amps (array of partial amplitudes) or null to release. */
-export function drive(amps, energy = 0) { S.drive = amps; S.energyHold = clamp01(energy); }
+export function drive(amps, energy = 0) {
+  const next = driveState(amps, energy, LOOM.HARMONICS);
+  S.drive = next.amps; S.energyHold = next.energy;
+}
 
 /** Pointer, scroll and reading signals, all bounded to [0, 1]. */
 export const somatic = () => ({ x: S.pointer?.x ?? null, y: S.pointer?.y ?? null, speed: S.speed, jerk: S.jerk, scroll: S.scroll, restless: attention.restless || 0 });
@@ -126,12 +130,17 @@ function sizeMedium() {
 
 /** Add a ripple at viewport point (x, y). amp ~ 1 for an event, ~0.3 for a gesture. */
 export function ripple(x, y, amp = 1, opts = {}) {
+  const spec = rippleSpec(x, y, amp, opts, {
+    width: Math.max(40, Math.hypot(S.vw, S.vh) * 0.035),
+    speed: frontSpeed(S.vw, S.vh),
+    slowSpeed: frontSpeed(S.vw, S.vh) * 0.55,
+  });
   if (reduced()) return null;
   const r = {
-    x: x + window.scrollX, y: y + window.scrollY, t0: performance.now(), amp,
-    width: opts.width ?? Math.max(40, Math.hypot(S.vw, S.vh) * 0.035),
-    speed: opts.speed ?? frontSpeed(S.vw, S.vh) * (opts.slow ? 0.55 : 1),
-    front: !!opts.front,
+    x: spec.x + window.scrollX, y: spec.y + window.scrollY, t0: performance.now(), amp: spec.amp,
+    width: spec.width,
+    speed: spec.speed,
+    front: spec.front,
   };
   S.ripples.push(r);
   while (S.ripples.length > LOOM.MAX_RIPPLES) S.ripples.shift();
@@ -319,12 +328,19 @@ function initTelemetry() {
   }, { passive: true });
   // A link remembers where it was pressed, so the next page arrives from there.
   document.addEventListener("click", (ev) => {
+    // Only a plain click navigates this tab. A modified click opens another
+    // tab or window, and its point must not wait for a later navigation.
+    if (ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
     const a = ev.target.closest?.("a[href]");
-    if (!a || a.target === "_blank" || a.hasAttribute("download")) return;
+    if (!a || (a.target && a.target !== "_self") || a.hasAttribute("download")) return;
     let url;
     try { url = new URL(a.href, location.href); } catch (e) { return; }
     if (url.origin !== location.origin || (url.pathname === location.pathname && url.hash)) return;
-    store("session", "eido-origin", JSON.stringify({ x: ev.clientX / S.vw, y: ev.clientY / S.vh }));
+    // A keyboard click carries no pointer position. The link box stands in.
+    const r = ev.detail ? null : a.getBoundingClientRect();
+    const x = r ? r.left + r.width / 2 : ev.clientX;
+    const y = r ? r.top + r.height / 2 : ev.clientY;
+    store("session", "eido-origin", JSON.stringify({ x: x / S.vw, y: y / S.vh }));
   });
 }
 
@@ -593,11 +609,14 @@ function measureScene(s) { s.w = s.canvas.clientWidth; s.h = s.canvas.clientHeig
  * something changed, so draw the settled state.
  * Two ways to draw less: set `impl.calm` for a figure that moves slowly enough
  * for half rate, and return false from frame() once the next frame would look
- * the same. A settled figure rests until invalidate(), a resize, a new palette
- * or its return to view.
+ * the same. A settled figure rests until one of these wakes it:
+ * invalidate(), its own size changing, the window resizing, a new palette,
+ * its return to view, reduced motion changing, or the display density
+ * changing. That is the whole list. A new wake path belongs in this list.
  * Returns { invalidate() } to ask for a redraw after input.
  */
 export function scene(canvas, impl) {
+  sceneSpec(canvas, impl);
   const ctx = canvas.getContext("2d");
   if (!ctx) return { invalidate() {} };
   const s = { canvas, ctx, impl, visible: !sceneIO, dirty: true, born: null, last: null, rest: false, w: 0, h: 0 };
@@ -788,11 +807,30 @@ function initGlyphs() {
 
 const hooks = new Set();
 /** Run fn(nowMs, dt) on every frame the loom draws. Returns an unsubscribe. */
-export function onFrame(fn) { hooks.add(fn); kick(); return () => hooks.delete(fn); }
+export function onFrame(fn) { hooks.add(listenerSpec(fn, "onFrame")); kick(); return () => hooks.delete(fn); }
 /** Run fn(palette) whenever theme or hue changes. */
-export function onPalette(fn) { repaint.add(fn); return () => repaint.delete(fn); }
+export function onPalette(fn) { repaint.add(listenerSpec(fn, "onPalette")); return () => repaint.delete(fn); }
 
-let raf = 0, last = 0;
+let raf = 0, last = 0, calmTimer = 0;
+/** Work that needs the next display frame, not the calm due time. */
+function frameBusy() {
+  if (S.ripples.length || genesis !== null || S.genesis < 1 || S.drive !== null) return true;
+  if (pendingEntry.length || hooks.size || S.sy !== mediumSy) return true;
+  for (const u of units.values()) if (u.front) return true;
+  // A visible figure that is dirty, still moving, or calm keeps full rate.
+  // Calm figures alternate with the medium, so their wakes stay on display frames.
+  for (const s of scenes) if (s.visible && (s.dirty || !s.rest)) return true;
+  return false;
+}
+function scheduleNext(nowMs) {
+  if (reduced() || document.hidden) return;
+  const delay = frameBusy() ? 0 : calmWakeDelay(nowMs, mediumAt);
+  if (delay > 0) {
+    calmTimer = setTimeout(() => { calmTimer = 0; kick(); }, delay);
+    return;
+  }
+  raf = requestAnimationFrame(frame);
+}
 function frame(nowMs) {
   raf = 0;
   const red = reduced();
@@ -812,10 +850,13 @@ function frame(nowMs) {
   }
   runScenes(nowMs, mediumRested);
   for (const fn of hooks) { try { fn(nowMs, dt); } catch (e) { console.error("loom hook", e); } }
-  if (!red && !document.hidden) raf = requestAnimationFrame(frame);
+  if (!red) scheduleNext(nowMs);
 }
 /** Ask for a frame. Under reduced motion this draws once; otherwise it keeps the loop alive. */
-export function kick() { if (!raf) raf = requestAnimationFrame(frame); }
+export function kick() {
+  if (calmTimer) { clearTimeout(calmTimer); calmTimer = 0; }
+  if (!raf) raf = requestAnimationFrame(frame);
+}
 
 /* ------------------------------------------------------------------ */
 /* Shared page behaviour: theme, copy buttons, live source blocks      */
@@ -864,33 +905,48 @@ function initCopy() {
   status.setAttribute("role", "status");
   status.setAttribute("aria-live", "polite");
   document.body.appendChild(status);
+  let copyAction = 0; // the status region is shared, so only the latest press on any button speaks
   document.addEventListener("click", async (ev) => {
     const btn = ev.target.closest?.("button.copy");
     if (!btn) return;
-    const target = btn.dataset.copyTarget && document.querySelector(btn.dataset.copyTarget);
-    const ok = await copyText(btn.dataset.copyText ?? target?.textContent ?? "");
+    const seq = (btn._copySeq = (btn._copySeq || 0) + 1); // only the latest press paints
+    const action = ++copyAction;
+    const latest = () => action === copyAction;
     const label = btn.dataset.label || btn.textContent;
     btn.dataset.label = label;
+    const target = btn.dataset.copyTarget && document.querySelector(btn.dataset.copyTarget);
+    // A source block still loading holds its placeholder, not the source.
+    const notReady = target?.dataset.src && target.dataset.srcState !== "ready";
+    const text = btn.dataset.copyText ?? (notReady ? "" : target?.textContent ?? "");
+    const ok = text ? await copyText(text) : false;
+    if (seq !== btn._copySeq) return;
     btn.textContent = ok ? "Copied" : "Copy failed";
     btn.dataset.state = ok ? "copied" : "failed";
-    status.textContent = ok ? "Copied to clipboard" : "Copy failed";
+    if (latest()) status.textContent = ""; // clear first, so a repeat result announces again
+    requestAnimationFrame(() => {
+      if (latest()) status.textContent = ok ? "Copied to clipboard" : notReady ? "Source not loaded yet" : "Copy failed";
+    });
     clearTimeout(btn._t);
-    btn._t = setTimeout(() => { btn.textContent = label; delete btn.dataset.state; status.textContent = ""; }, 1800);
+    btn._t = setTimeout(() => { btn.textContent = label; delete btn.dataset.state; if (latest()) status.textContent = ""; }, 1800);
   });
 }
 async function initSources() {
-  for (const code of document.querySelectorAll("code[data-src]")) {
+  // In parallel: the last block on a page does not wait for the ones before it.
+  await Promise.all([...document.querySelectorAll("code[data-src]")].map(async (code) => {
+    code.dataset.srcState = "loading";
     try {
       const res = await fetch(code.dataset.src);
       if (!res.ok) throw new Error(`${res.status}`);
       const text = await res.text();
       code.textContent = text;
+      code.dataset.srcState = "ready";
       const cap = code.closest("figure")?.querySelector("[data-lines]");
       if (cap) cap.textContent = ` · ${text.split("\n").length} lines`;
     } catch (e) {
       code.textContent = `Could not load ${code.dataset.src} (${e.message}). Open it on GitHub instead.`;
+      code.dataset.srcState = "failed";
     }
-  }
+  }));
 }
 
 /* ------------------------------------------------------------------ */
@@ -905,6 +961,17 @@ function boot() {
   sizeMedium();
   cacheColumns();
   window.addEventListener("resize", () => { sizeMedium(); cacheColumns(); for (const s of scenes) s.dirty = true; kick(); });
+  // Moving to a display with a different density can keep the CSS size, so no resize fires.
+  const watchDensity = () => {
+    const mq = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+    mq.addEventListener?.("change", () => {
+      sizeMedium();
+      for (const s of scenes) s.dirty = true;
+      kick();
+      watchDensity(); // re-arm at the new density
+    }, { once: true });
+  };
+  watchDensity();
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { last = 0; kick(); } });
   initTheme();
   initCopy();
