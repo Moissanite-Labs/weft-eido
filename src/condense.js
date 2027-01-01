@@ -513,6 +513,56 @@ export async function loadCondensed(source, options) {
  * - `scroller` [window]: the scrolling element, if the page does not scroll the window.
  * - `noun` ["paper"]: what the panel calls the page ("this paper notices how you read it").
  */
+// The data and reading shapes setupCondense relies on. Null means there is
+// nothing to mount, as loadCondensed and setupReadingWeave return it. Any
+// other wrong shape is a wiring mistake, so it throws here with the field
+// named instead of returning null or failing later on the page.
+function checkSetupArgs(data, reading) {
+  const isPlain = (v) => {
+    if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+    const proto = Object.getPrototypeOf(v);
+    return proto === Object.prototype || proto === null;
+  };
+  const bad = (field, want) => { throw new TypeError(`setupCondense ${field} must be ${want}`); };
+  if (data !== null && data !== undefined) {
+    if (!isPlain(data)) bad("data", "a plain object, or null");
+    if (!isPlain(data.blocks)) bad("data.blocks", "a plain object keyed by passage hash");
+    for (const [hash, v] of Object.entries(data.blocks)) {
+      if (!Array.isArray(v) || v.length !== 3 || v.some((x) => typeof x !== "string")) {
+        bad(`data.blocks[${JSON.stringify(hash)}]`, "an array of three strings");
+      }
+    }
+    for (const field of ["headings", "tldr", "eli5"]) {
+      if (data[field] === undefined) continue;
+      if (!isPlain(data[field])) bad(`data.${field}`, "a plain object keyed by section id");
+      for (const [id, v] of Object.entries(data[field])) {
+        const ok = field === "headings"
+          ? Array.isArray(v) && v.length === 5 && v.every((x) => typeof x === "string")
+          : typeof v === "string";
+        if (!ok) bad(`data.${field}[${JSON.stringify(id)}]`, field === "headings" ? "an array of five strings" : "a string");
+      }
+    }
+  }
+  if (reading !== null && reading !== undefined) {
+    if (!reading || typeof reading !== "object" || Array.isArray(reading)) bad("reading", "an object, or null");
+    if (!Array.isArray(reading.blocks)) bad("reading.blocks", "an array of elements");
+    const seen = new Set();
+    for (const el of reading.blocks) {
+      if (!el || typeof el !== "object" || typeof el.textContent !== "string" || typeof el.innerHTML !== "string") {
+        bad("reading.blocks entries", "elements with string textContent and innerHTML");
+      }
+      if (seen.has(el)) bad("reading.blocks", "free of duplicate elements");
+      seen.add(el);
+    }
+    for (const field of ["calm", "recount"]) {
+      if (reading[field] !== undefined && typeof reading[field] !== "function") bad(`reading.${field}`, "a function");
+    }
+    if (reading.restless !== undefined && (typeof reading.restless !== "number" || !Number.isFinite(reading.restless))) {
+      bad("reading.restless", "a finite number");
+    }
+  }
+}
+
 const CONDENSE_OPTION_KEYS = new Set([
   "root", "article", "sections", "heading", "sectionId", "panel",
   "storage", "eli5", "params", "header", "scroller", "noun",
@@ -572,6 +622,7 @@ function checkCondenseOptions(options) {
 
 export function setupCondense(data, reading, options) {
   options = checkCondenseOptions(options);
+  checkSetupArgs(data, reading);
   if (typeof document === "undefined" || !data || typeof data.blocks !== "object" || !reading?.blocks) return null;
   const {
     root: rootOpt = null,
