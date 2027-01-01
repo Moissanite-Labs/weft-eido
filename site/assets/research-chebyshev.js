@@ -5,6 +5,7 @@
 // shared by all three movements. Nothing here is random or illustrative.
 
 import { scene } from "./loom.js";
+import { controlValue, runSteps, pressable, writer, easedValue } from "./page-controls.js";
 import {
   EPS_BENCH, PIVOT_P, PIVOT_Q, WORLDS, PRESETS, DEFAULT_PRESET,
   withBleed, reading, readings, ceilings, pairs, blindSpot, verdicts,
@@ -29,29 +30,6 @@ const exact = (q, d = 5, signed = false) => {
   const dec = signed ? sx(v, dd) : fx(v, dd);
   return f && f.includes("/") ? `${minus(f)} = ${dec}` : dec;
 };
-const pressable = (buttons, onPick) => {
-  for (const b of buttons) b.addEventListener("click", () => {
-    for (const o of buttons) o.setAttribute("aria-pressed", o === b ? "true" : "false");
-    onPick(b);
-  });
-};
-/**
- * Throttle text updates so numbers stay readable and screen readers calm.
- * Numbers here change only on input, so a throttled write is flushed once the
- * hand stops: the last value always lands.
- */
-function writer(el, every = 120) {
-  let last = 0, pending = "", timer = 0;
-  const flush = () => { timer = 0; last = performance.now(); if (el.textContent !== pending) el.textContent = pending; };
-  return (text, force = false) => {
-    pending = text;
-    if (!el) return;
-    const now = performance.now();
-    if (force || now - last >= every) { clearTimeout(timer); flush(); }
-    else if (!timer) timer = setTimeout(flush, every - (now - last));
-  };
-}
-
 /* ================================================================== */
 /* One shared design                                                    */
 /* ================================================================== */
@@ -67,8 +45,10 @@ const design = () => ({ pL: Number(state.pL), pH: Number(state.pH), alpha: Numbe
 const handles = [];
 const listeners = [];
 function changed() {
-  for (const fn of listeners) fn();
-  for (const h of handles) h.invalidate();
+  runSteps([
+    ...listeners.map((fn, i) => [`listener ${i}`, fn]),
+    ...handles.map((h, i) => [`scene ${i}`, () => h.invalidate()]),
+  ]);
 }
 
 /** Displayed design: eases toward the chosen one, so a change is seen to move. */
@@ -78,9 +58,9 @@ function follower() {
     const tgt = design();
     let moving = false;
     for (const k of ["pL", "pH", "alpha"]) {
-      const d = tgt[k] - cur[k];
-      if (still || Math.abs(d) < 1e-6) cur[k] = tgt[k];
-      else { cur[k] += d * Math.min(1, dt * 7); moving = true; }
+      const next = easedValue(cur[k], tgt[k], dt, still);
+      if (next !== tgt[k]) moving = true;
+      cur[k] = next;
     }
     return { ...cur, moving };
   };
@@ -106,20 +86,20 @@ function initControls() {
   };
   pressable(presetButtons, (b) => {
     const p = PRESETS.find((x) => x.id === b.dataset.preset);
-    if (!p) return;
+    if (!p) return false;
     Object.assign(state, { pL: p.pL, pH: p.pH, alpha: p.alpha, preset: p.id });
     toInputs(); changed();
   });
   // Slider values are read as the decimal strings they are, so the exact arithmetic sees 3/8, not 0.37500000000000006.
   const fix = (v, d) => Number(v).toFixed(d);
-  inPL?.addEventListener("input", () => { state.pL = fix(inPL.value, 3); state.preset = null; changed(); });
-  inPH?.addEventListener("input", () => { state.pH = fix(inPH.value, 3); state.preset = null; changed(); });
-  inA?.addEventListener("input", () => { state.alpha = fix(inA.value, 3); state.preset = null; changed(); });
-  inEps?.addEventListener("input", () => { state.eps = Number(inEps.value); changed(); });
+  inPL?.addEventListener("input", () => { state.pL = fix(controlValue(inPL.value, 0.02, 0.18, Number(state.pL)), 3); state.preset = null; changed(); });
+  inPH?.addEventListener("input", () => { state.pH = fix(controlValue(inPH.value, 0.22, 0.8, Number(state.pH)), 3); state.preset = null; changed(); });
+  inA?.addEventListener("input", () => { state.alpha = fix(controlValue(inA.value, 0, 0.3, Number(state.alpha)), 3); state.preset = null; changed(); });
+  inEps?.addEventListener("input", () => { state.eps = controlValue(inEps.value, 0.002, 0.07, state.eps); changed(); });
   bench?.addEventListener("click", () => { state.eps = EPS_BENCH; if (inEps) inEps.value = "0.0165"; changed(); });
   listeners.push(paint);
   toInputs(); paint();
-  return { setAlpha(a) { state.alpha = fix(clamp(a, 0, 0.3), 3); state.preset = null; toInputs(); changed(); } };
+  return { setAlpha(a) { state.alpha = fix(controlValue(a, 0, 0.3, Number(state.alpha)), 3); state.preset = null; toInputs(); changed(); } };
 }
 
 /* ================================================================== */
@@ -229,6 +209,7 @@ function initCurves() {
         ctx.fillText(`S + α: 4/5 + α/5 = ${fx(yS, 4)}`, X(PIVOT_P) + 14, Y(PIVOT_Q) + 15);
       }
       ctx.textAlign = "start";
+      return v.moving || reach.some((u) => u < 1);
     },
   }));
 }
@@ -268,8 +249,8 @@ function initBoxes() {
   handles.push(scene(canvas, {
     frame(ctx, { t, dt, w, h, pal, reduced: still }) {
       const v = follow(dt, still);
-      const target = state.eps * (still ? 1 : smooth((t - 0.3) / 2.6));
-      epsD = still ? target : epsD + (target - epsD) * Math.min(1, dt * 8);
+      const open = still ? 1 : smooth((t - 0.3) / 2.6), target = state.eps * open;
+      epsD = still || Math.abs(target - epsD) < 1e-6 ? target : epsD + (target - epsD) * Math.min(1, dt * 8);
       const eps = epsD;
       const rs = readings(v), ps = pairs(v);
       ctx.clearRect(0, 0, w, h);
@@ -285,7 +266,8 @@ function initBoxes() {
       const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, hx = (R - L) / s / 2, hy = (pB - pT) / s / 2;
       const want = { x0: cx - hx, x1: cx + hx, y0: cy - hy, y1: cy + hy };
       if (!view || still) view = { ...want };
-      else for (const k of ["x0", "x1", "y0", "y1"]) view[k] += (want[k] - view[k]) * Math.min(1, dt * 5);
+      else for (const k of ["x0", "x1", "y0", "y1"]) view[k] += Math.abs(want[k] - view[k]) < 1e-6 ? want[k] - view[k] : (want[k] - view[k]) * Math.min(1, dt * 5);
+      const settled = open === 1 && !v.moving && epsD === target && ["x0", "x1", "y0", "y1"].every((k) => Math.abs(want[k] - view[k]) < 1e-6);
       const sc = (R - L) / (view.x1 - view.x0);
       const PX = (u) => L + (u - view.x0) * sc, PY = (q) => pB - (q - view.y0) * sc;
       // Ticks.
@@ -381,6 +363,7 @@ function initBoxes() {
       }
       ctx.fillStyle = pal.ink; ctx.beginPath(); ctx.arc(EX(eps), rulerY, 4, 0, TAU); ctx.fill();
       ctx.textAlign = "start";
+      return !settled;
     },
   }));
 }
@@ -438,7 +421,7 @@ function initBleed(controls) {
         geo = null;
       }
       const want = Math.max(EPS_BENCH * 1.5, ...sw.linf, ...sw.linf3) * 1.08;
-      top = still ? want : top + (want - top) * Math.min(1, dt * 5);
+      top = still || Math.abs(want - top) < 1e-6 ? want : top + (want - top) * Math.min(1, dt * 5);
       ctx.clearRect(0, 0, w, h);
       const narrow = w < 560;
       const L = narrow ? 48 : 60, R = w - (narrow ? 70 : 128), T = 22, B = h - 36;
@@ -496,13 +479,17 @@ function initBleed(controls) {
         }
       }
       ctx.textAlign = "start";
+      return v.moving || u < 1 || top !== want;
     },
   }));
 }
 
 /* ================================================================== */
 
-const controls = initControls();
-initCurves();
-initBoxes();
-initBleed(controls);
+const boot = runSteps([["controls", initControls]]);
+const controls = boot.results.controls || { setAlpha() {} };
+runSteps([
+  ["curves", initCurves],
+  ["boxes", initBoxes],
+  ["bleed", () => initBleed(controls)],
+]);

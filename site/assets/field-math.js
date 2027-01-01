@@ -232,30 +232,60 @@ export function fieldAt(x, y, t, src, { d0 = 40, boost = -1, gain = 1.8 } = {}) 
 }
 
 /**
- * Precompute, for a cols × rows grid of cell size `cell`, each source's
- * distance term so a frame costs one cosine per source per point.
+ * Precompute, for a cols × rows grid of cell size `cell`, everything about
+ * each source that does not change with time. cos(k·d − ωt) splits into
+ * cos(k·d)·cos(ωt) + sin(k·d)·sin(ωt), so with the first factors stored
+ * (`re`, `im`, envelope included) a frame costs two multiplications per
+ * source per point and no trigonometry. Pass an old grid of the same size as
+ * `reuse` to refill it in place while the sources move.
  */
-export function prepareGrid(src, cols, rows, cell, { d0 = 40 } = {}) {
+export function prepareGrid(src, cols, rows, cell, { d0 = 40, reuse = null } = {}) {
   needSources(src);
   needInteger(cols, "cols", 1);
   needInteger(rows, "rows", 1);
   needPositive(cell, "cell");
   needPositive(d0, "d0");
   const n = cols * rows;
-  const kd = src.map(() => new Float32Array(n));
-  const env = src.map(() => new Float32Array(n));
-  const dist = src.map(() => new Float32Array(n));
+  const keep = reuse && reuse.cols === cols && reuse.rows === rows && reuse.re.length === src.length;
+  const make = () => src.map(() => new Float32Array(n));
+  const re = keep ? reuse.re : make(), im = keep ? reuse.im : make(), dist = keep ? reuse.dist : make();
+  const reach = new Array(src.length); // farthest point of the grid from each source
   for (let s = 0; s < src.length; s += 1) {
-    const S = src[s];
-    for (let j = 0; j < rows; j += 1) for (let i = 0; i < cols; i += 1) {
-      const g = j * cols + i;
-      const d = Math.hypot((i + 0.5) * cell - S.x, (j + 0.5) * cell - S.y);
-      dist[s][g] = d;
-      kd[s][g] = S.k * d;
-      env[s][g] = S.amp * Math.exp(-d / S.reach) / Math.sqrt(1 + d / d0);
+    const S = src[s], R = re[s], I = im[s], D = dist[s];
+    let far = 0;
+    for (let j = 0, g = 0; j < rows; j += 1) {
+      const dy = (j + 0.5) * cell - S.y, dy2 = dy * dy;
+      for (let i = 0; i < cols; i += 1, g += 1) {
+        const dx = (i + 0.5) * cell - S.x;
+        const d = Math.sqrt(dx * dx + dy2);
+        const env = S.amp * Math.exp(-d / S.reach) / Math.sqrt(1 + d / d0);
+        D[g] = d;
+        R[g] = env * Math.cos(S.k * d);
+        I[g] = env * Math.sin(S.k * d);
+        if (d > far) far = d;
+      }
     }
+    reach[s] = far;
   }
-  return { cols, rows, cell, kd, env, dist };
+  return { cols, rows, cell, re, im, dist, reach, chords: null };
+}
+
+/** Sources that share a frequency and phase move as one, so their stored factors add up once. */
+function chordsOf(grid, src) {
+  if (grid.chords) return grid.chords;
+  const groups = new Map();
+  src.forEach((S, s) => { const key = `${S.omega}|${S.phase}`; if (groups.has(key)) groups.get(key).push(s); else groups.set(key, [s]); });
+  grid.chords = [...groups.values()].map((members) => {
+    const n = grid.re[0].length, re = new Float32Array(n), im = new Float32Array(n);
+    for (const s of members) for (let q = 0; q < n; q += 1) { re[q] += grid.re[s][q]; im[q] += grid.im[s][q]; }
+    return { omega: src[members[0]].omega, phase: src[members[0]].phase, re, im };
+  });
+  return grid.chords;
+}
+
+function addWave(out, re, im, ph, g) {
+  const c = Math.cos(ph) * g, s = Math.sin(ph) * g;
+  for (let q = 0; q < out.length; q += 1) out[q] += re[q] * c + im[q] * s;
 }
 
 /**
@@ -269,7 +299,7 @@ export function sampleGrid(grid, src, t, out, { boost = -1, gain = 1.8, jitter =
   needInteger(grid.rows, "grid.rows", 1);
   needSources(src);
   src.forEach((source, i) => needPositive(source.lambda, `src[${i}].lambda`));
-  for (const key of ["kd", "env", "dist"]) {
+  for (const key of ["re", "im", "dist"]) {
     if (!Array.isArray(grid[key]) || grid[key].length < src.length) {
       throw new RangeError(`grid.${key} must hold one row per source`);
     }
@@ -279,6 +309,10 @@ export function sampleGrid(grid, src, t, out, { boost = -1, gain = 1.8, jitter =
       }
     }
   }
+  if (!Array.isArray(grid.reach) || grid.reach.length < src.length) {
+    throw new RangeError("grid.reach must hold one value per source");
+  }
+  for (let i = 0; i < src.length; i += 1) needNumber(grid.reach[i], `grid.reach[${i}]`);
   needNumber(t, "t");
   if (!out || typeof out.fill !== "function" || out.length !== grid.cols * grid.rows) {
     throw new RangeError("out must hold cols times rows values");
@@ -287,35 +321,80 @@ export function sampleGrid(grid, src, t, out, { boost = -1, gain = 1.8, jitter =
   if (jitter !== null && typeof jitter !== "function") throw new TypeError("jitter must be a function or null");
   if (arrive !== null && typeof arrive !== "function") throw new TypeError("arrive must be a function or null");
   out.fill(0);
+  const phase = (S, s) => S.omega * t - S.phase - (jitter ? needNumber(jitter(s), "jitter result") : 0);
+  const fronts = arrive ? src.map((_, s) => arrive(s)) : null;
+  if (fronts) {
+    for (let s = 0; s < fronts.length; s += 1) {
+      // Infinity means the front has settled; any other non-number is refused.
+      if (typeof fronts[s] !== "number" || Number.isNaN(fronts[s])) throw new TypeError("arrive result must be a number");
+    }
+  }
+  const soft = (S) => S.lambda * 0.6;
+  // Once every front has crossed the whole grid, nothing is silent any more.
+  const arrived = !fronts || fronts.every((f, s) => f >= grid.reach[s] + soft(src[s]));
+  if (arrived && !jitter) {
+    for (const c of chordsOf(grid, src)) addWave(out, c.re, c.im, c.omega * t - c.phase, 1);
+    if (boost >= 0) addWave(out, grid.re[boost], grid.im[boost], phase(src[boost], boost), gain - 1);
+    return out;
+  }
   for (let s = 0; s < src.length; s += 1) {
-    const S = src[s];
-    const g = s === boost ? gain : 1;
-    const ph = S.omega * t - S.phase - (jitter ? needNumber(jitter(s), "jitter result") : 0);
-    const kd = grid.kd[s], env = grid.env[s], dist = grid.dist[s];
-    const front = arrive ? arrive(s) : Infinity;
-    if (typeof front !== "number" || Number.isNaN(front)) throw new TypeError("arrive result must be a number");
+    const S = src[s], re = grid.re[s], im = grid.im[s];
+    const g = s === boost ? gain : 1, ph = phase(S, s);
+    if (arrived) { addWave(out, re, im, ph, g); continue; }
+    const front = fronts[s], edge = soft(S), dist = grid.dist[s];
     if (front <= 0) continue;
-    const soft = S.lambda * 0.6;
+    const c = Math.cos(ph) * g, sn = Math.sin(ph) * g;
     for (let q = 0; q < out.length; q += 1) {
-      let e = env[q] * g;
-      if (front !== Infinity) {
-        const over = front - dist[q];
-        if (over <= 0) continue;
-        if (over < soft) e *= over / soft;
-      }
-      out[q] += e * Math.cos(kd[q] - ph);
+      const over = front - dist[q];
+      if (over <= 0) continue;
+      const v = re[q] * c + im[q] * sn;
+      out[q] += over < edge ? (v * over) / edge : v;
     }
   }
   return out;
 }
 
-/**
- * Marching squares: segments where a sampled field crosses `level`.
- * Returns a flat array [x1, y1, x2, y2, …] in grid-cell coordinates (cell
- * centres at i + 0.5, j + 0.5). Cells whose corners all lie within `alive`
- * of zero are skipped: in still water a node line would only trace noise.
- */
-export function isolines(values, cols, rows, level = 0, alive = 0) {
+/* ---------- Contours ---------- */
+//
+// Marching squares. Each crossing sits on one edge between two grid points,
+// and an edge has a number: 2·point for the edge to the right of the point,
+// 2·point + 1 for the edge below it. Cells hand over pairs of edge numbers,
+// so segments from neighbouring cells can be joined exactly.
+
+/** Call emit(edgeA, edgeB) for every segment where `values` crosses `level`. */
+function march(values, cols, rows, level, alive, emit) {
+  for (let j = 0; j < rows - 1; j += 1) for (let i = 0; i < cols - 1; i += 1) {
+    const p = j * cols + i;
+    const a = values[p], b = values[p + 1], c = values[p + cols + 1], d = values[p + cols];
+    const code = (a - level > 0 ? 8 : 0) | (b - level > 0 ? 4 : 0) | (c - level > 0 ? 2 : 0) | (d - level > 0 ? 1 : 0);
+    if (code === 0 || code === 15) continue;
+    if (alive > 0 && Math.abs(a) < alive && Math.abs(b) < alive && Math.abs(c) < alive && Math.abs(d) < alive) continue;
+    const top = 2 * p, left = top + 1, right = left + 2, bottom = top + 2 * cols;
+    switch (code) {
+      case 1: case 14: emit(left, bottom); break;
+      case 2: case 13: emit(bottom, right); break;
+      case 3: case 12: emit(left, right); break;
+      case 4: case 11: emit(top, right); break;
+      case 6: case 9: emit(top, bottom); break;
+      case 7: case 8: emit(left, top); break;
+      case 5: emit(left, top); emit(bottom, right); break;
+      case 10: emit(top, right); emit(left, bottom); break;
+      default: break;
+    }
+  }
+}
+
+/** Append the point where the field crosses `level` on an edge, in grid-cell coordinates. */
+function pushCrossing(out, edge, values, cols, level) {
+  const p = edge >> 1, i = p % cols, j = (p - i) / cols, down = edge & 1;
+  const a = values[p] - level, b = values[down ? p + cols : p + 1] - level;
+  const u = a / (a - b);
+  if (down) out.push(i + 0.5, j + 0.5 + u); else out.push(i + 0.5 + u, j + 0.5);
+}
+
+// The contour readers share one door: grid shape, level, alive, and every
+// sampled value checked before a single segment is traced.
+function needField(values, cols, rows, level, alive) {
   needInteger(cols, "cols", 1);
   needInteger(rows, "rows", 1);
   needNumber(level, "level");
@@ -324,33 +403,54 @@ export function isolines(values, cols, rows, level = 0, alive = 0) {
     throw new RangeError("values must hold cols times rows values");
   }
   for (let q = 0; q < cols * rows; q += 1) needNumber(values[q], `values[${q}]`);
+}
+
+/**
+ * Segments where a sampled field crosses `level`. Returns a flat array
+ * [x1, y1, x2, y2, …] in grid-cell coordinates (cell centres at i + 0.5,
+ * j + 0.5). Cells whose corners all lie within `alive` of zero are skipped:
+ * in still water a node line would only trace noise.
+ */
+export function isolines(values, cols, rows, level = 0, alive = 0) {
+  needField(values, cols, rows, level, alive);
   const out = [];
-  const at = (i, j) => values[j * cols + i] - level;
-  const lerp = (a, b) => a / (a - b);
-  for (let j = 0; j < rows - 1; j += 1) for (let i = 0; i < cols - 1; i += 1) {
-    const a = at(i, j), b = at(i + 1, j), c = at(i + 1, j + 1), d = at(i, j + 1);
-    if (alive > 0 && Math.max(Math.abs(a + level), Math.abs(b + level), Math.abs(c + level), Math.abs(d + level)) < alive) continue;
-    const code = (a > 0 ? 8 : 0) | (b > 0 ? 4 : 0) | (c > 0 ? 2 : 0) | (d > 0 ? 1 : 0);
-    if (code === 0 || code === 15) continue;
-    const x = i + 0.5, y = j + 0.5;
-    const top = () => [x + lerp(a, b), y];
-    const right = () => [x + 1, y + lerp(b, c)];
-    const bottom = () => [x + lerp(d, c), y + 1];
-    const left = () => [x, y + lerp(a, d)];
-    const seg = (p, q) => out.push(p[0], p[1], q[0], q[1]);
-    switch (code) {
-      case 1: case 14: seg(left(), bottom()); break;
-      case 2: case 13: seg(bottom(), right()); break;
-      case 3: case 12: seg(left(), right()); break;
-      case 4: case 11: seg(top(), right()); break;
-      case 6: case 9: seg(top(), bottom()); break;
-      case 7: case 8: seg(left(), top()); break;
-      case 5: seg(left(), top()); seg(bottom(), right()); break;
-      case 10: seg(top(), right()); seg(left(), bottom()); break;
-      default: break;
-    }
-  }
+  march(values, cols, rows, level, alive, (a, b) => { pushCrossing(out, a, values, cols, level); pushCrossing(out, b, values, cols, level); });
   return out;
+}
+
+let linkA = new Int32Array(0), linkB = new Int32Array(0);
+/**
+ * The same contours with their segments joined end to end: an array of
+ * polylines, each a flat [x1, y1, x2, y2, …]. A closed contour ends on its
+ * first point. A few long lines stroke far faster than thousands of loose
+ * segments, and have no doubled dots where segments meet.
+ */
+export function contours(values, cols, rows, level = 0, alive = 0) {
+  needField(values, cols, rows, level, alive);
+  const edges = 2 * cols * rows;
+  if (linkA.length < edges) { linkA = new Int32Array(edges); linkB = new Int32Array(edges); }
+  const A = linkA, B = linkB, touched = [];
+  A.fill(-1, 0, edges); B.fill(-1, 0, edges);
+  const join = (from, to) => { if (A[from] < 0) { A[from] = to; touched.push(from); } else B[from] = to; };
+  march(values, cols, rows, level, alive, (a, b) => { join(a, b); join(b, a); });
+  const lines = [];
+  const walk = (start) => {
+    const line = [];
+    let at = start, prev = -1;
+    while (at >= 0) {
+      pushCrossing(line, at, values, cols, level);
+      const next = A[at] === prev ? B[at] : A[at];
+      A[at] = B[at] = -2; // walked
+      prev = at;
+      if (next < 0) break;
+      if (next === start) { line.push(line[0], line[1]); break; }
+      at = next;
+    }
+    lines.push(line);
+  };
+  for (const e of touched) if (A[e] >= 0 && B[e] === -1) walk(e); // open lines, from an end
+  for (const e of touched) if (A[e] >= 0) walk(e);                 // what is left is closed
+  return lines;
 }
 
 /** The source nearest (x, y) within its exclusion radius, or −1. */
