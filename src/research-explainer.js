@@ -457,16 +457,48 @@ export function mountResearchExplainer(root, config) {
     throw new Error(`research explainer segment groups are misshapen: ${segmentGaps.join(", ")}`);
   }
 
+  // A readout with no match keeps its starting text and looks live. A
+  // KPI name with no target was dropped on every render, a KPI target
+  // with no value kept its starting text, and a range output with no
+  // input never synced. Compare the names by dataset, so a name
+  // carrying a quote still matches, and collect every gap. The targets
+  // map keeps every target for a name, so duplicate readouts all update.
+  const kpiReadouts = (forState) => {
+    const entries = Object.entries(config.kpis?.(forState) ?? {});
+    const targets = new Map();
+    for (const target of root.querySelectorAll("[data-kpi]")) {
+      const name = target.dataset.kpi;
+      if (!targets.has(name)) targets.set(name, []);
+      targets.get(name).push(target);
+    }
+    const gaps = [];
+    for (const [name] of entries) {
+      if (!targets.has(name)) gaps.push(`kpi "${name}" has no target`);
+    }
+    for (const name of targets.keys()) {
+      if (!entries.some(([entry]) => entry === name)) {
+        gaps.push(`kpi target "${name}" has no value`);
+      }
+    }
+    return { entries, targets, gaps };
+  };
+
   const render = () => {
     if (destroyed) return;
+    // Every render checks the readouts again, so a KPI key that appears
+    // or drops in a later state fails at that render and draws nothing.
+    const { entries, targets, gaps } = kpiReadouts(state);
+    if (gaps.length > 0) {
+      throw new Error(`research explainer readouts do not match: ${gaps.join(", ")}`);
+    }
     const { width, height, ratio } = fitCanvasToDisplaySize(canvas, config.canvasOptions);
     lastBox = { width, height };
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, width, height);
     config.render?.(ctx, state, { width, height, ratio });
-    for (const [name, value] of Object.entries(config.kpis?.(state) ?? {})) {
+    for (const [name, value] of entries) {
       const text = String(value);
-      for (const target of root.querySelectorAll(`[data-kpi="${name}"]`)) {
+      for (const target of targets.get(name) ?? []) {
         if (target.textContent !== text) target.textContent = text;
       }
     }
@@ -516,6 +548,21 @@ export function mountResearchExplainer(root, config) {
     throw new Error(`research explainer controls have no function handler: ${unwired.join(", ")}`);
   }
 
+  // The mount compares the readouts before registering anything, so a
+  // typo in one name fails here instead of shipping a readout frozen at
+  // its placeholder. One error names every gap. A root with no readouts
+  // needs no kpis function.
+  const mountGaps = kpiReadouts(state).gaps;
+  const rangeNames = new Set(rangeInputs.map((input) => input.dataset.range));
+  for (const output of root.querySelectorAll("[data-range-output]")) {
+    const name = output.dataset.rangeOutput;
+    const gap = `range output "${name}" has no input`;
+    if (!rangeNames.has(name) && !mountGaps.includes(gap)) mountGaps.push(gap);
+  }
+  if (mountGaps.length > 0) {
+    throw new Error(`research explainer readouts do not match: ${mountGaps.join(", ")}`);
+  }
+
   // One mount per root. The guard sits after the checks above so a
   // second mount that is also misshapen still names its gaps first,
   // and a second mount on a live root throws here, before registering
@@ -563,8 +610,12 @@ export function mountResearchExplainer(root, config) {
         const max = Number(input.max);
         const progress = `${rangeProgress(input.value, min, max).toFixed(1)}%`;
         if (input.style.getPropertyValue?.("--progress") !== progress) input.style.setProperty("--progress", progress);
-        for (const output of root.querySelectorAll(`[data-range-output="${name}"]`)) {
-          if (output.textContent !== input.value) output.textContent = input.value;
+        // Outputs are matched by dataset, so a name carrying a quote still
+        // reaches its readout, and every output for the name updates.
+        for (const output of root.querySelectorAll("[data-range-output]")) {
+          if (output.dataset.rangeOutput === name && output.textContent !== input.value) {
+            output.textContent = input.value;
+          }
         }
       };
       // The browser moves the thumb before the input event fires. If the host
