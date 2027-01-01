@@ -470,6 +470,14 @@ export function mountResearchExplainer(root, config) {
     }
   }
   const disposers = [];
+  // Every control handler is tracked in one map, keyed by the element,
+  // so a refresh can wire what was added since mount, unwire what left
+  // the page or changed name, and never register a handler twice.
+  const wired = new Map();
+  const unwire = (element) => {
+    wired.get(element)?.dispose();
+    wired.delete(element);
+  };
   const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   const frames = [];
   // A second mount on a live root registered a second set of handlers
@@ -487,6 +495,7 @@ export function mountResearchExplainer(root, config) {
     if (destroyed) return;
     destroyed = true;
     for (const frame of frames) window.cancelAnimationFrame(frame);
+    for (const element of [...wired.keys()]) unwire(element);
     for (const dispose of disposers) dispose();
     resizeObserver?.disconnect();
     mountedRoots.delete(root);
@@ -593,6 +602,156 @@ export function mountResearchExplainer(root, config) {
     render();
   };
 
+  // Wire the controls on the page now. A control already wired under the
+  // same name keeps its one handler. A control that left the page, or whose
+  // name changed, is unwired. On refresh, a control wired for the first
+  // time feeds the state: a new range value goes through the range
+  // function, and a new segment button carrying the active mark goes
+  // through the segment function and becomes the one active button in its
+  // group. Existing controls are not fed again, so a refresh cannot undo
+  // a state change an action made. Range outputs are looked up when
+  // syncing, so an output added after mount still receives values.
+  const wireControls = (feedNew) => {
+    const seen = new Set();
+    const freshSegments = [];
+    const freshRanges = [];
+    const claim = (element, key, group) => {
+      seen.add(element);
+      const existing = wired.get(element);
+      if (existing && existing.key === key && existing.group === group) return false;
+      if (existing) unwire(element);
+      return true;
+    };
+
+    for (const button of root.querySelectorAll("[data-action]")) {
+      const action = config.actions?.[button.dataset.action];
+      if (typeof action !== "function") continue;
+      if (!claim(button, `action:${button.dataset.action}`)) continue;
+      const onClick = (event) => {
+        // The default is stopped even when the type changed after mount,
+        // so a control turned into a submit button still cannot submit.
+        event?.preventDefault();
+        // A control that is disabled when the event arrives rests: no
+        // handler call, no state change, no active mark change, no render.
+        if (isDisabled(button)) return;
+        state = action(state, root) ?? state;
+        render();
+      };
+      button.addEventListener("click", onClick);
+      wired.set(button, {
+        key: `action:${button.dataset.action}`,
+        dispose: () => button.removeEventListener("click", onClick),
+      });
+    }
+
+    for (const group of root.querySelectorAll("[data-segment-group]")) {
+      const name = group.dataset.segmentGroup;
+      for (const button of group.querySelectorAll("button[data-segment]")) {
+        const key = `segment:${name}:${button.dataset.segment}`;
+        if (!claim(button, key, group)) continue;
+        const onClick = (event) => {
+          // The default is stopped before the rest, so a repeat press on
+          // the active button and a type changed after mount still cannot
+          // submit or reset.
+          event?.preventDefault();
+          if (isDisabled(button)) return;
+          if (button.classList.contains("is-active") && button.getAttribute("aria-pressed") === "true") return;
+          state = config.segment?.(state, name, button.dataset.segment, root) ?? state;
+          for (const sibling of group.querySelectorAll("button[data-segment]")) {
+            const active = sibling === button;
+            if (sibling.classList.contains("is-active") !== active) sibling.classList.toggle("is-active", active);
+            const pressed = active ? "true" : "false";
+            if (sibling.getAttribute("aria-pressed") !== pressed) sibling.setAttribute("aria-pressed", pressed);
+          }
+          render();
+        };
+        button.addEventListener("click", onClick);
+        wired.set(button, {
+          key,
+          group,
+          dispose: () => button.removeEventListener("click", onClick),
+        });
+        freshSegments.push({ group, name, button });
+      }
+    }
+
+    for (const input of root.querySelectorAll("input[data-range]")) {
+      const name = input.dataset.range;
+      const key = `range:${name}`;
+      if (!claim(input, key)) continue;
+      const sync = () => {
+        // The bounds are read the way the browser reads them, so a plain
+        // range input with no min or max syncs on the defaults 0 and 100
+        // instead of throwing.
+        const { min, max } = rangeBounds(input);
+        const progress = `${rangeProgress(input.value, min, max).toFixed(1)}%`;
+        if (input.style.getPropertyValue?.("--progress") !== progress) input.style.setProperty("--progress", progress);
+        // Outputs are matched by dataset, so a name carrying a quote still
+        // reaches its readout, and every output for the name updates.
+        for (const output of root.querySelectorAll("[data-range-output]")) {
+          if (output.dataset.rangeOutput === name && output.textContent !== input.value) {
+            output.textContent = input.value;
+          }
+        }
+      };
+      // The browser moves the thumb before the input event fires. If the host
+      // range function throws, the state, drawing, and readout stay at the old
+      // value, so the thumb goes back to the last value that landed and the
+      // output and progress fill sync to it. The error still reaches the
+      // caller. The last landed value moves only after a call that succeeds.
+      let landed = input.value;
+      const onInput = () => {
+        if (isDisabled(input)) return;
+        try {
+          state = config.range?.(state, name, Number(input.value), root) ?? state;
+        } catch (error) {
+          input.value = landed;
+          sync();
+          throw error;
+        }
+        sync();
+        landed = input.value;
+        render();
+      };
+      input.addEventListener("input", onInput);
+      wired.set(input, {
+        key,
+        sync,
+        dispose: () => input.removeEventListener("input", onInput),
+      });
+      freshRanges.push({ name, input });
+    }
+
+    for (const element of [...wired.keys()]) {
+      if (!seen.has(element)) unwire(element);
+    }
+
+    if (feedNew) {
+      for (const { group, name, button } of freshSegments) {
+        if (!button.classList?.contains("is-active")) continue;
+        state = config.segment?.(state, name, button.dataset.segment, root) ?? state;
+        for (const sibling of group.querySelectorAll("button[data-segment]")) {
+          const active = sibling === button;
+          if (sibling.classList.contains("is-active") !== active) sibling.classList.toggle("is-active", active);
+          const pressed = active ? "true" : "false";
+          if (sibling.getAttribute("aria-pressed") !== pressed) sibling.setAttribute("aria-pressed", pressed);
+        }
+      }
+      for (const { name, input } of freshRanges) {
+        state = config.range?.(state, name, Number(input.value), root) ?? state;
+      }
+    }
+
+    for (const entry of wired.values()) entry.sync?.();
+  };
+
+  // A refresh after destroy does nothing; a live handle wires what the
+  // page gained since mount and renders once with the result.
+  const refresh = () => {
+    if (destroyed) return;
+    wireControls(true);
+    render();
+  };
 
   // A control with no handler looks live and does nothing, or moves its
   // own visuals while the state stays put. Name every gap at mount,
@@ -649,85 +808,7 @@ export function mountResearchExplainer(root, config) {
   try {
     mountedRoots.add(root);
 
-    for (const button of actionButtons) {
-      const action = config.actions[button.dataset.action];
-      const onClick = (event) => {
-        // The default is stopped even when the type changed after mount,
-        // so a control turned into a submit button still cannot submit.
-        event?.preventDefault();
-        // A control that is disabled when the event arrives rests: no
-        // handler call, no state change, no active mark change, no render.
-        if (isDisabled(button)) return;
-        state = action(state, root) ?? state;
-        render();
-      };
-      button.addEventListener("click", onClick);
-      disposers.push(() => button.removeEventListener("click", onClick));
-    }
-
-    for (const { group, name, buttons } of segmentGroups) {
-      for (const button of buttons) {
-        const onClick = (event) => {
-          // The default is stopped before the rest, so a repeat press on
-          // the active button and a type changed after mount still cannot
-          // submit or reset.
-          event?.preventDefault();
-          if (isDisabled(button)) return;
-          if (button.classList.contains("is-active") && button.getAttribute("aria-pressed") === "true") return;
-          state = config.segment?.(state, name, button.dataset.segment, root) ?? state;
-          for (const sibling of group.querySelectorAll("button[data-segment]")) {
-            const active = sibling === button;
-            if (sibling.classList.contains("is-active") !== active) sibling.classList.toggle("is-active", active);
-            const pressed = active ? "true" : "false";
-            if (sibling.getAttribute("aria-pressed") !== pressed) sibling.setAttribute("aria-pressed", pressed);
-          }
-          render();
-        };
-        button.addEventListener("click", onClick);
-        disposers.push(() => button.removeEventListener("click", onClick));
-      }
-    }
-
-    for (const input of rangeInputs) {
-      const name = input.dataset.range;
-      const sync = () => {
-        // The bounds are read the way the browser reads them, so a plain
-        // range input with no min or max syncs on the defaults 0 and 100
-        // instead of throwing.
-        const { min, max } = rangeBounds(input);
-        const progress = `${rangeProgress(input.value, min, max).toFixed(1)}%`;
-        if (input.style.getPropertyValue?.("--progress") !== progress) input.style.setProperty("--progress", progress);
-        // Outputs are matched by dataset, so a name carrying a quote still
-        // reaches its readout, and every output for the name updates.
-        for (const output of root.querySelectorAll("[data-range-output]")) {
-          if (output.dataset.rangeOutput === name && output.textContent !== input.value) {
-            output.textContent = input.value;
-          }
-        }
-      };
-      // The browser moves the thumb before the input event fires. If the host
-      // range function throws, the state, drawing, and readout stay at the old
-      // value, so the thumb goes back to the last value that landed and the
-      // output and progress fill sync to it. The error still reaches the
-      // caller. The last landed value moves only after a call that succeeds.
-      let landed = input.value;
-      const onInput = () => {
-        if (isDisabled(input)) return;
-        try {
-          state = config.range?.(state, name, Number(input.value), root) ?? state;
-        } catch (error) {
-          input.value = landed;
-          sync();
-          throw error;
-        }
-        sync();
-        landed = input.value;
-        render();
-      };
-      input.addEventListener("input", onInput);
-      sync();
-      disposers.push(() => input.removeEventListener("input", onInput));
-    }
+    wireControls(false);
 
     if (typeof ResizeObserver === "function") {
       resizeObserver = new ResizeObserver(renderOnResize);
@@ -759,6 +840,7 @@ export function mountResearchExplainer(root, config) {
   return {
     getState: () => state,
     render,
+    refresh,
     destroy,
   };
 }
