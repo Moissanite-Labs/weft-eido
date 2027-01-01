@@ -3,8 +3,13 @@ import test from "node:test";
 import { mountResearchExplainer } from "../src/research-explainer.js";
 
 // Element stand-ins, so a test can make each host function throw in turn and
-// read back what the canvas, the readouts, and the frame queue did.
-function harness() {
+// read back what the canvas, the readouts, and the frame queue did. The root
+// answers the selectors the mount reads — [data-stage] as an array, and any
+// [data-name] or [data-name="value"] selector, interpolated ones included,
+// by matching the stand-ins' dataset keys. A root only exposes the controls
+// its config wires: the mount names every control that has no function
+// handler, so a test that mounts no actions reads a root with no button.
+function harness({ action = true } = {}) {
   const previousWindow = globalThis.window;
   const previousObserver = globalThis.ResizeObserver;
   const frames = [];
@@ -24,6 +29,7 @@ function harness() {
     disconnect() {}
   };
   const canvas = {
+    name: "stage",
     clientWidth: 100,
     clientHeight: 50,
     width: 0,
@@ -44,16 +50,32 @@ function harness() {
     addEventListener(type, handler) {
       button.handlers[type] = handler;
     },
-    removeEventListener() {},
-  };
-  const kpis = { n: { textContent: "start" }, m: { textContent: "start" } };
-  const root = {
-    querySelector: (selector) => {
-      if (selector === "[data-stage]") return canvas;
-      const match = selector.match(/^\[data-kpi="([^"]+)"\]$/);
-      return match ? (kpis[match[1]] ?? null) : null;
+    removeEventListener(type, handler) {
+      if (button.handlers[type] === handler) delete button.handlers[type];
     },
-    querySelectorAll: (selector) => (selector === "[data-action]" ? [button] : []),
+  };
+  const kpiTargets = [
+    { dataset: { kpi: "n" }, textContent: "start" },
+    { dataset: { kpi: "m" }, textContent: "start" },
+  ];
+  const kpis = { n: kpiTargets[0], m: kpiTargets[1] };
+  const parts = [canvas, button, ...kpiTargets];
+  const root = {
+    querySelector: (selector) => root.querySelectorAll(selector)[0] ?? null,
+    querySelectorAll: (selector) => {
+      if (selector === "[data-stage]") return [canvas];
+      if (selector === "[data-action]") return action ? [button] : [];
+      const match = selector.match(/^\[data-([a-z-]+)(?:="([^"]*)")?\]$/);
+      if (match) {
+        const key = match[1].replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+        return parts.filter((el) => {
+          const value = el.dataset?.[key];
+          if (value === undefined) return false;
+          return match[2] === undefined || value === match[2];
+        });
+      }
+      return [];
+    },
   };
   const restore = () => {
     globalThis.window = previousWindow;
@@ -149,7 +171,7 @@ test("a render function that throws still leaves readouts matching the state", (
 });
 
 test("one frame that throws does not end the tick loop", () => {
-  const { root, kpis, frames, restore } = harness();
+  const { root, kpis, frames, restore } = harness({ action: false });
   try {
     let ticks = 0;
     let failDraw = false;

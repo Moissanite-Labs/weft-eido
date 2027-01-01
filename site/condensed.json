@@ -122,10 +122,10 @@
    "Regions act like tissue under local rules. Tension in normal band: edges pulse gently in chosen hue. Tension nears hard limit: glow and grain change, strain visible without modal alert. Biology = aim. Now: a shader driven by a few numbers.",
    "Screen acts like living skin. Calm: edges pulse soft. Danger near: glow and grain change. You see strain, no popup. Today it is only a shader."
   ],
-  "440bb17a": [
-   "Sources: <code>aywa.md</code>, <code>converge.md</code>. Status: <em>design</em>. An earlier w3ft.org used six \"loci\"; the current site is one page.",
-   "Sources: <code>aywa.md</code>, <code>converge.md</code>. Status: design. Old w3ft.org: six \"loci\"; now one page.",
-   "Design only. Old site had six places. Now one page."
+  "a2f6dc89": [
+   "Sources: <code>aywa.md</code>, <code>converge.md</code>. Status: <em>design</em>. An earlier w3ft.org used six \"loci\". The current site has home, papers, and widgets pages.",
+   "Sources: <code>aywa.md</code>, <code>converge.md</code>. Status: design. Old w3ft.org: six \"loci\"; now home, papers, and widgets pages.",
+   "Design only. Old site had six places. Now home, papers, widgets."
   ],
   "8bb0f0cd": [
    "People remember <em>where</em> something lives better than how far down a scroll bar it was. Eido organises a large system into a few named rooms on a persistent canvas. Choosing a room changes the words and the visual field, so each reinforces the other.",
@@ -202,10 +202,10 @@
    "w3ft.org is also where D6 started: homepage runs the reading weave, papers condense when skimmed.",
    "D6 started at w3ft.org. Home page ripples. Papers shrink."
   ],
-  "f52ac4d4": [
-   "<strong>The <a href=\"https://moissanite-labs.github.io/weft-eido/\">Eido site</a></strong> runs every module on itself: its home page ripples, its philosophy page condenses, and each component has a demo and source to copy.",
-   "<a href=\"https://moissanite-labs.github.io/weft-eido/\">Eido site</a> runs every module on itself: home ripples, philosophy condenses, each component has a demo and source to copy.",
-   "This site uses its own parts. Home ripples. This page shrinks. Each part has demo and code."
+  "801ae384": [
+   "<strong>The <a href=\"https://moissanite-labs.github.io/weft-eido/\">Eido site</a></strong> runs the implemented modules on itself: its home page ripples, its philosophy page condenses, and each component has a demo and source to copy. D5 stays design.",
+   "<a href=\"https://moissanite-labs.github.io/weft-eido/\">Eido site</a> runs the implemented modules on itself: home ripples, philosophy condenses, each component has a demo and source to copy. D5 stays design.",
+   "This site uses its own built parts. Home ripples. This page shrinks. Each part has demo and code. D5 not built."
   ],
   "bc0cdaac": [
    "<strong><a href=\"https://github.com/Moissanite-Labs/weft\">ML Weft</a></strong> builds its telemetry field from D1–D4: <code>weft-loom.js</code>, the WGSL shader and the SYM-2P worker live there, importing these modules.",
