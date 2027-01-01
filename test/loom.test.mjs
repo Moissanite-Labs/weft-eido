@@ -1,8 +1,9 @@
 // The loom's pure rules: the weft field, ripples, and the geometry that
 // decides when a wavefront has revealed a block.
 import { test } from "node:test";
+import fs from "node:fs";
 import assert from "node:assert/strict";
-import { LOOM, PACE, bandSpan, mediumScale, partialAmps, restAmp, threadDisplacement, rippleAt, rectReach, unfoldProgress, frontOrigin, frontSpeed, palette, voiceHue, threadGap, oklchToRgb, TIDE_HUE, VOICE_OFFSETS } from "../site/assets/loom-core.js";
+import { LOOM, PACE, bandSpan, mediumScale, calmWakeDelay, partialAmps, restAmp, threadDisplacement, rippleAt, rectReach, unfoldProgress, frontOrigin, frontSpeed, palette, voiceHue, threadGap, oklchToRgb, TIDE_HUE, VOICE_OFFSETS } from "../site/assets/loom-core.js";
 
 test("threads are pinned at both selvedges", () => {
   const amps = partialAmps(12.3, 0.4);
@@ -119,6 +120,23 @@ test("the frame cap keeps ordinary displays at full rate and halves fast ones", 
   assert.equal(drawnPerSecond(120), 60);
   assert.equal(drawnPerSecond(144), 72);
   assert.ok(drawnPerSecond(240) <= 90);
+});
+
+test("the calm wake waits for the medium due time, and no longer", () => {
+  assert.equal(calmWakeDelay(1000, 1000), PACE.CALM_MS);
+  assert.equal(calmWakeDelay(1010, 1000), PACE.CALM_MS - 10);
+  assert.equal(calmWakeDelay(1000 + PACE.CALM_MS, 1000), 0);
+  assert.equal(calmWakeDelay(2000, 1000), 0);
+  assert.equal(calmWakeDelay(1000, -Infinity), 0);
+  assert.equal(calmWakeDelay(1000, NaN), 0);
+});
+
+test("the frame loop schedules a calm wake instead of rescheduling unconditionally", () => {
+  const loom = fs.readFileSync(new URL("../site/assets/loom.js", import.meta.url), "utf8");
+  assert.match(loom, /calmTimer = setTimeout\(\(\) => \{ calmTimer = 0; kick\(\); \}, delay\)/);
+  assert.match(loom, /if \(calmTimer\) \{ clearTimeout\(calmTimer\); calmTimer = 0; \}/);
+  assert.match(loom, /if \(!red\) scheduleNext\(nowMs\);/);
+  assert.doesNotMatch(loom, /if \(!red && !document\.hidden\) raf = requestAnimationFrame\(frame\);/);
 });
 
 test("a palette's cached shades are the colours asked for", () => {
