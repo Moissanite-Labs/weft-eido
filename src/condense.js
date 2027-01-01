@@ -323,7 +323,13 @@ export function skeleton(passages, sections = [], options = {}) {
     data.blocks[p.hash] = ["", "", ""];
     src.blocks[p.hash] = p.text;
   }
+  const seen = new Set();
   for (const s of sections) {
+    if (typeof s.id !== "string" || !s.id.trim()) {
+      throw new TypeError("skeleton section id must be a non-empty string");
+    }
+    if (seen.has(s.id)) throw new Error(`duplicate section id: ${s.id}`);
+    seen.add(s.id);
     data.headings[s.id] = ["", "", "", "", ""];
     data.tldr[s.id] = "";
     data.eli5[s.id] = "";
@@ -341,6 +347,18 @@ const DEFAULT_SKIP = "pre, code, button, label, form, figure, table, nav, aside,
 // Added by this module itself; never passages.
 const OWN = ".cx-sum, .cx-peek, .cx-ui, .cx-eli5-slot, .cx-eli5-float";
 const defaultSectionId = (el) => el.id || (el.classList.contains("abstract") ? "abstract" : "");
+
+// A falsy return means no section. A truthy return is a key in the data, so it
+// must be a string with non-space content, not a number, object, or promise
+// that later coerces to a key nobody wrote.
+function sectionKey(sectionId, el) {
+  const id = sectionId(el);
+  if (!id) return "";
+  if (typeof id !== "string" || !id.trim()) {
+    throw new TypeError("sectionId must return a non-empty string, or a falsy value for no section");
+  }
+  return id;
+}
 
 // A wrong option shape fails at the call, naming the option, instead of
 // returning the wrong list in silence or failing later inside the page work.
@@ -402,7 +420,7 @@ export function extractPassages(root, options) {
     .map((el) => {
       const text = normalizeText(el.textContent);
       const sec = article ? el.closest(`${article} ${sections}`) : el.closest(sections);
-      return { el, hash: hashText(text), text, words: countWords(text), section: sec ? sectionId(sec) || null : null };
+      return { el, hash: hashText(text), text, words: countWords(text), section: sec ? sectionKey(sectionId, sec) || null : null };
     })
     .filter((p) => p.words >= minWords);
 }
@@ -412,11 +430,15 @@ export function extractSections(root, options) {
   const [checkedRoot, { article = "article.paper", sections = "section", heading = ":scope > h2", sectionId = defaultSectionId }] =
     checkExtractCall(root, options, SECTION_OPTION_KEYS);
   const sel = article ? `${article} ${sections}` : sections;
+  const seen = new Set();
   return [...checkedRoot.querySelectorAll(sel)]
     .map((el) => {
       const h = el.querySelector(heading);
-      const id = sectionId(el);
-      return h && id ? { el, id, title: normalizeText(h.textContent) } : null;
+      const id = sectionKey(sectionId, el);
+      if (!h || !id) return null;
+      if (seen.has(id)) throw new Error(`duplicate section id: ${id}`);
+      seen.add(id);
+      return { el, id, title: normalizeText(h.textContent) };
     })
     .filter(Boolean);
 }
@@ -493,6 +515,56 @@ let condenseLive = false; // only one condense runs at a time: mounts share the 
  * - `scroller` [window]: the scrolling element, if the page does not scroll the window.
  * - `noun` ["paper"]: what the panel calls the page ("this paper notices how you read it").
  */
+// The data and reading shapes setupCondense relies on. Null means there is
+// nothing to mount, as loadCondensed and setupReadingWeave return it. Any
+// other wrong shape is a wiring mistake, so it throws here with the field
+// named instead of returning null or failing later on the page.
+function checkSetupArgs(data, reading) {
+  const isPlain = (v) => {
+    if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+    const proto = Object.getPrototypeOf(v);
+    return proto === Object.prototype || proto === null;
+  };
+  const bad = (field, want) => { throw new TypeError(`setupCondense ${field} must be ${want}`); };
+  if (data !== null && data !== undefined) {
+    if (!isPlain(data)) bad("data", "a plain object, or null");
+    if (!isPlain(data.blocks)) bad("data.blocks", "a plain object keyed by passage hash");
+    for (const [hash, v] of Object.entries(data.blocks)) {
+      if (!Array.isArray(v) || v.length !== 3 || v.some((x) => typeof x !== "string")) {
+        bad(`data.blocks[${JSON.stringify(hash)}]`, "an array of three strings");
+      }
+    }
+    for (const field of ["headings", "tldr", "eli5"]) {
+      if (data[field] === undefined) continue;
+      if (!isPlain(data[field])) bad(`data.${field}`, "a plain object keyed by section id");
+      for (const [id, v] of Object.entries(data[field])) {
+        const ok = field === "headings"
+          ? Array.isArray(v) && v.length === 5 && v.every((x) => typeof x === "string")
+          : typeof v === "string";
+        if (!ok) bad(`data.${field}[${JSON.stringify(id)}]`, field === "headings" ? "an array of five strings" : "a string");
+      }
+    }
+  }
+  if (reading !== null && reading !== undefined) {
+    if (!reading || typeof reading !== "object" || Array.isArray(reading)) bad("reading", "an object, or null");
+    if (!Array.isArray(reading.blocks)) bad("reading.blocks", "an array of elements");
+    const seen = new Set();
+    for (const el of reading.blocks) {
+      if (!el || typeof el !== "object" || typeof el.textContent !== "string" || typeof el.innerHTML !== "string") {
+        bad("reading.blocks entries", "elements with string textContent and innerHTML");
+      }
+      if (seen.has(el)) bad("reading.blocks", "free of duplicate elements");
+      seen.add(el);
+    }
+    for (const field of ["calm", "recount"]) {
+      if (reading[field] !== undefined && typeof reading[field] !== "function") bad(`reading.${field}`, "a function");
+    }
+    if (reading.restless !== undefined && (typeof reading.restless !== "number" || !Number.isFinite(reading.restless))) {
+      bad("reading.restless", "a finite number");
+    }
+  }
+}
+
 const CONDENSE_OPTION_KEYS = new Set([
   "root", "article", "sections", "heading", "sectionId", "panel",
   "storage", "eli5", "params", "header", "scroller", "noun",
@@ -552,6 +624,7 @@ function checkCondenseOptions(options) {
 
 export function setupCondense(data, reading, options) {
   options = checkCondenseOptions(options);
+  checkSetupArgs(data, reading);
   if (condenseLive) return null;
   if (typeof document === "undefined" || !data || typeof data.blocks !== "object" || !reading?.blocks) return null;
   const {
@@ -603,9 +676,11 @@ export function setupCondense(data, reading, options) {
 
   // Sections: a heading that condenses with the page, and a summary line (TL;DR, then ELI5).
   const scope = article ? [...root.querySelectorAll(article)].flatMap((a) => [...a.querySelectorAll(sectionSel)]) : [...root.querySelectorAll(sectionSel)];
+  // Read every id first, so a bad return throws before any summary is inserted.
+  const scopeIds = scope.map((el) => sectionKey(sectionId, el));
   const sections = scope
-    .map((el) => {
-      const id = sectionId(el);
+    .map((el, i) => {
+      const id = scopeIds[i];
       const h = el.querySelector(heading);
       const heads = data.headings?.[id], tldr = data.tldr?.[id], eli5 = data.eli5?.[id];
       if (!id || !h || !Array.isArray(heads) || heads.length !== 5 || !tldr || (withEli5 && !eli5)) return null;
@@ -880,21 +955,33 @@ export function setupCondense(data, reading, options) {
     wrap.hidden = true;
     document.body.append(wrap);
     const fine = window.matchMedia("(pointer: fine)");
-    let running = false, x = 0, y = 0, cx = -1, cy = -1, moved = 0, raf = 0, last = 0;
+    let running = false, x = 0, y = 0, cx = -1, cy = -1, moved = 0, raf = 0, last = 0, shown = "";
+    // Button size and header bottom, read once and kept until the loop
+    // wakes from rest or the window resizes. The header is fixed, so its
+    // bottom does not move on scroll. Reading them every trailing frame
+    // forced layout work for values that had not changed.
+    let size = null;
+    // The loop rests when the button rests. Pointer move and resize wake it.
+    const kick = () => { if (running && !raf) { size = null; raf = requestAnimationFrame(frame); } };
     on(window, "pointermove", (ev) => {
       if (ev.pointerType !== "mouse") return;
       cx = ev.clientX; cy = ev.clientY; moved = performance.now();
+      kick();
     }, { passive: true });
+    on(window, "resize", () => { size = null; kick(); });
     function frame(t) {
       raf = 0;
       if (!running) return;
       const dt = last ? Math.min(0.05, (t - last) / 1000) : 0.016;
       last = t;
-      const w = wrap.offsetWidth, h = wrap.offsetHeight;
+      if (!size) size = { w: wrap.offsetWidth, h: wrap.offsetHeight, hb: headerBottom() };
+      const { w, h, hb } = size;
+      let trailing = false;
       if (fine.matches && cx >= 0) {
         const near = Math.hypot(cx - (x + w / 2), cy - (y + h / 2)) < 70;
         const busy = performance.now() - moved < 250;
         if (busy && !near) {
+          trailing = true;
           // Trail the cursor, a little behind and to the side, with a lazy wobble.
           const tx = cx + 26 + Math.sin(t / 340) * 10, ty = cy + 20 + Math.cos(t / 410) * 8;
           const k = 1 - Math.exp(-dt * 3.2);
@@ -903,15 +990,18 @@ export function setupCondense(data, reading, options) {
         }
       }
       x = clamp(x, 8, innerWidth - w - 8);
-      y = clamp(y, headerBottom() + 8, innerHeight - h - 8);
-      wrap.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
-      raf = requestAnimationFrame(frame);
+      y = clamp(y, hb + 8, innerHeight - h - 8);
+      const transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+      if (transform !== shown) { shown = transform; wrap.style.transform = transform; }
+      if (trailing) raf = requestAnimationFrame(frame);
+      else last = 0; // waking later starts with an ordinary frame, not a jump
     }
     return {
       get on() { return running; },
       start() {
         if (running || reducedMotion.matches) return;
         running = true;
+        size = null;
         wrap.hidden = false;
         html.classList.add("cx-wandering");
         // Start near the cursor, or above the panel on touch screens.
@@ -922,12 +1012,16 @@ export function setupCondense(data, reading, options) {
       },
       stop() {
         running = false;
+        cancelAnimationFrame(raf);
+        raf = 0;
         wrap.hidden = true;
         html.classList.remove("cx-wandering");
       },
       destroy() { this.stop(); cancelAnimationFrame(raf); wrap.remove(); },
     };
   })();
+  // Reduced motion turned on mid-wander stops the button, as it stops the weave.
+  on(reducedMotion, "change", () => { if (reducedMotion.matches) wander.stop(); });
   on(window, "click", (ev) => {
     if (ev.target.closest?.(".cx-eli5, .cx-eli5-f")) {
       calmReading(0);
@@ -1072,6 +1166,8 @@ export function setupCondense(data, reading, options) {
       return passages.reduce((s, p) => s + p.words[passageView(p)], 0);
     };
     let lastStatus = "", flash = -Infinity;
+    // Last values written to the panel, so a tick that changes nothing writes nothing.
+    let lastView = -1, lastFill = "", lastWords = "", lastTime = "", lastMap = "", lastBadge = "", lastDebug = "";
     function announce(why) {
       if (why === "auto" || why === "eli5") {
         status.textContent = lastStatus = SQUEEZED[level];
@@ -1084,30 +1180,41 @@ export function setupCondense(data, reading, options) {
     }
     function update() {
       const v = view();
-      rungs.forEach((b, i) => {
-        b.setAttribute("aria-pressed", String(i === v));
-        b.classList.toggle("cx-past", i < v);
-      });
+      if (v !== lastView) {
+        lastView = v;
+        rungs.forEach((b, i) => {
+          b.setAttribute("aria-pressed", String(i === v));
+          b.classList.toggle("cx-past", i < v);
+        });
+      }
       const s = off ? "Condensing is off. The page stays as written." : performance.now() - flash < 4000 ? lastStatus : VOICE[level];
       if (s !== lastStatus) { status.textContent = s; lastStatus = s; }
       const r = reading.restless ?? 0;
-      fill.style.transform = `scaleX(${meterFill(r, level, { canFold, off, wandering: wander.on, eli5: withEli5 }).toFixed(3)})`;
+      const fillValue = `scaleX(${meterFill(r, level, { canFold, off, wandering: wander.on, eli5: withEli5 }).toFixed(3)})`;
+      if (fillValue !== lastFill) { lastFill = fillValue; fill.style.transform = fillValue; }
       const now = shownWords();
-      wordsOut.textContent = v ? `${fmt(now)} of ${fmt(full)}` : fmt(full);
-      timeOut.textContent = `${Math.max(1, Math.round(now / WPM))} min`;
+      const words = v ? `${fmt(now)} of ${fmt(full)}` : fmt(full);
+      if (words !== lastWords) { lastWords = words; wordsOut.textContent = words; }
+      const time = `${Math.max(1, Math.round(now / WPM))} min`;
+      if (time !== lastTime) { lastTime = time; timeOut.textContent = time; }
       // The map of how you read: passages kept as written because you read them.
       const kept = passages.filter((p) => p.lv < level && level <= 3).length;
-      map.hidden = !kept || off;
-      if (kept) map.textContent = `${kept} passage${kept === 1 ? "" : "s"} you read ${kept === 1 ? "stays" : "stay"} as ${kept === 1 ? "it was" : "they were"}.`;
-      restore.hidden = off || !level;
-      badge.hidden = !v;
-      badge.textContent = v ? ["", "1", "2", "3", "1L", "5"][v] : "";
+      const mapHidden = !kept || off;
+      if (map.hidden !== mapHidden) map.hidden = mapHidden;
+      const mapText = kept ? `${kept} passage${kept === 1 ? "" : "s"} you read ${kept === 1 ? "stays" : "stay"} as ${kept === 1 ? "it was" : "they were"}.` : "";
+      if (mapText !== lastMap) { lastMap = mapText; if (kept) map.textContent = mapText; }
+      const restoreHidden = off || !level;
+      if (restore.hidden !== restoreHidden) restore.hidden = restoreHidden;
+      if (badge.hidden !== !v) badge.hidden = !v;
+      const badgeText = v ? ["", "1", "2", "3", "1L", "5"][v] : "";
+      if (badgeText !== lastBadge) { lastBadge = badgeText; badge.textContent = badgeText; }
       if (debug) {
-        dbg.textContent = [
+        const debugText = [
           `restless ${r.toFixed(2)}  level ${level}${off ? " (off)" : ""}`,
           `next at  ${level < TLDR ? STEP_AT[level] : level === TLDR ? `wander ${WANDER_AT}` : "-"}`,
           `passages ${passages.length}, sections ${sections.length}, wander ${wander.on}`,
         ].join("\n");
+        if (debugText !== lastDebug) { lastDebug = debugText; dbg.textContent = debugText; }
       }
     }
     setMin(minimised);
@@ -1130,6 +1237,7 @@ export function setupCondense(data, reading, options) {
   render(false);
   ui.update();
   const timer = setInterval(() => {
+    if (document.hidden) return; // the reading score does not move while hidden
     if (!off) {
       const r = reading.restless ?? 0;
       const to = nextLevel(r, level, performance.now() - lastStep, { canFold });
@@ -1140,8 +1248,8 @@ export function setupCondense(data, reading, options) {
       } else if (withEli5 && shouldWander(r, level) && !wander.on) {
         wander.start();
       }
+      ui.update();
     }
-    ui.update();
   }, 200);
 
   return {

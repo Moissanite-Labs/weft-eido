@@ -224,7 +224,9 @@ export function cssViolations(css) {
   const code = cssCode(css);
   const found = [];
   if (/\dpx\b/i.test(code)) found.push("absolute px unit");
-  if (/@media\b/i.test(code)) found.push("@media breakpoint");
+  // Width queries are breakpoints; other media (print, prefers-reduced-motion)
+  // are allowed, as #86 and #142 carry.
+  if (/@media[^{]*\((?:min-|max-)?width\b/i.test(code)) found.push("@media width breakpoint");
   if (/\bposition\s*:\s*(?:fixed|absolute|sticky)\b/i.test(code)) found.push("fixed geometry");
   return found;
 }

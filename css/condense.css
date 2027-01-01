@@ -1,7 +1,7 @@
 /* Eido: condensing prose (src/condense.js).
  *
  * Themed by the shared tokens: --eido-ink, --eido-muted, --eido-paper, --eido-line,
- * --eido-accent, --eido-strike, --eido-font-ui, --eido-radius. Set them on :root (or
+ * --eido-accent, --eido-strike, --eido-font-ui, --eido-font-mono, --eido-radius. Set them on :root (or
  * load reading-weave.css, which defaults them the same way). The panel chrome (.attn-ui,
  * .attn-panel, ...) comes from reading-weave.css; this file adds only what is specific
  * to condensing. Print always shows the full text.
@@ -14,7 +14,7 @@
   --eido-line: #d5d3ce;
   --eido-accent: #007f80;
   --eido-strike: #c0544d;
-  --eido-font-ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --eido-font-ui: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --eido-font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --eido-radius: 0.9rem;
 }
@@ -27,6 +27,14 @@
     --eido-accent: #4be4e5;
     --eido-strike: #ff9086;
   }
+}
+:where(:root[data-theme="dark"]) {
+  --eido-ink: #eef4fc;
+  --eido-muted: #8d9aaa;
+  --eido-paper: #070f19;
+  --eido-line: #313842;
+  --eido-accent: #4be4e5;
+  --eido-strike: #ff9086;
 }
 
 /* Words morph: shared words stay, removed words strike through and collapse, new words grow in tinted. */

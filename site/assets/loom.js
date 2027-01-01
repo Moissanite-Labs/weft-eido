@@ -84,14 +84,15 @@ function refreshPalette() {
 }
 
 /** Set the site hue in degrees. It is carried to every page for the rest of the visit. */
-export function setHue(deg) {
+function applyHue(deg, persist) {
   const h = hueDegrees(deg);
   if (h === S.hue) return;
   S.hue = h;
   root.style.setProperty("--eco-hue", String(h));
-  store("local", "eido-tide-hue", String(h));
+  if (persist) store("local", "eido-tide-hue", String(h));
   refreshPalette();
 }
+export function setHue(deg) { applyHue(deg, true); }
 export const getHue = () => S.hue;
 
 /** Let a page feed the medium: amps (array of partial amplitudes) or null to release. */
@@ -123,8 +124,9 @@ function sizeMedium() {
   S.sx = window.scrollX;
   S.sy = window.scrollY;
   S.mdpr = mediumScale(S.vw, S.vh, S.dpr);
-  medium.width = Math.round(S.vw * S.mdpr);
-  medium.height = Math.round(S.vh * S.mdpr);
+  // Assigning a canvas size resets its bitmap, even to the same value.
+  const w = Math.round(S.vw * S.mdpr), h = Math.round(S.vh * S.mdpr);
+  if (medium.width !== w || medium.height !== h) { medium.width = w; medium.height = h; }
   mediumAt = -Infinity;
 }
 
@@ -151,7 +153,10 @@ export function ripple(x, y, amp = 1, opts = {}) {
 const xSin = []; // cached sin(nπu) per sample column
 let xSamples = [];
 let xd = new Float64Array(0), xy = new Float64Array(0); // this thread's displacement and height per sample
+let columnsVw = NaN; // the viewport width the cached columns were built for
 function cacheColumns() {
+  if (S.vw === columnsVw) return; // the tables depend on width alone
+  columnsVw = S.vw;
   const step = Math.max(9, S.vw / 110);
   xSamples = [];
   for (let x = 0; x <= S.vw + step; x += step) xSamples.push(Math.min(x, S.vw));
@@ -360,6 +365,7 @@ const units = new Map();     // element → { front, start }
 const isUnit = new WeakSet();
 let unfoldOn = false;
 let pendingEntry = [];
+let unfoldObserver = null;
 
 const unitIO = "IntersectionObserver" in window
   ? new IntersectionObserver((entries) => {
@@ -397,7 +403,7 @@ function expandTall(els) {
 }
 
 function addUnit(el, hold = false) {
-  if (isUnit.has(el)) return;
+  if (!unfoldOn || isUnit.has(el)) return;
   if (!el.getClientRects().length) return; // no box (display: none): nothing to reveal
   isUnit.add(el);
   units.set(el, { front: null, hold });
@@ -413,7 +419,15 @@ function finishUnit(el) {
   if (!el.getAttribute("style")) el.removeAttribute("style");
 }
 
+// Showing every block also ends unfolding for this visit. Without this the
+// mutation observer keeps hiding blocks added after print, a reduced-motion
+// change, or a boot failure, and the page hides content it promised not to.
 function revealAll() {
+  unfoldOn = false;
+  pendingEntry = [];
+  unfoldObserver?.disconnect();
+  unfoldObserver = null;
+  genesis = null;
   for (const el of [...units.keys()]) finishUnit(el);
   root.classList.remove("loom-pending");
 }
@@ -425,7 +439,7 @@ function initUnfold(mainEl, held) {
   for (const el of expandTall(topmostUnits(mainEl))) if (!held.has(el)) addUnit(el);
   for (const el of held) addUnit(el, true);
   root.classList.remove("loom-pending");
-  new MutationObserver((records) => {
+  unfoldObserver = new MutationObserver((records) => {
     for (const r of records) for (const node of r.addedNodes) {
       if (node.nodeType !== 1 || !mainEl.contains(node)) continue;
       // Already inside a unit (pending or revealed): it arrives with its parent.
@@ -433,10 +447,12 @@ function initUnfold(mainEl, held) {
       for (let p = node.parentElement; p && p !== mainEl; p = p.parentElement) if (isUnit.has(p)) { inside = true; break; }
       if (!inside) for (const el of expandTall(topmostUnits(node))) { addUnit(el); }
     }
-  }).observe(mainEl, { childList: true, subtree: true });
+  });
+  unfoldObserver.observe(mainEl, { childList: true, subtree: true });
   window.addEventListener("beforeprint", revealAll);
   // Focus never lands on something still hidden: a block reached by keyboard unfolds at once.
   document.addEventListener("focusin", (ev) => {
+    if (!unfoldOn) return;
     for (let p = ev.target; p && p !== mainEl; p = p.parentElement) if (units.has(p)) finishUnit(p);
   });
 }
@@ -867,9 +883,17 @@ function applyTheme(pref) {
   const resolved = pref === "light" || pref === "dark" ? pref : lightMQ.matches ? "light" : "dark";
   root.setAttribute("data-pref", pref);
   root.setAttribute("data-theme", resolved);
+  // Keep the browser bar on the resolved theme. theme.js writes the same
+  // pair before first paint; the values are the --bg grounds at the
+  // default hue.
+  const bar = document.querySelector('meta[name="theme-color"]');
+  if (bar) bar.setAttribute("content", resolved === "light" ? "#faf5eb" : "#070f19");
   for (const btn of document.querySelectorAll("[data-theme-toggle]")) {
-    btn.textContent = pref === "system" ? "auto" : pref;
-    btn.setAttribute("aria-label", `Theme: ${pref}. Activate to change.`);
+    const shown = pref === "system" ? "auto" : pref;
+    btn.textContent = shown;
+    // The name starts with the word the button shows, so voice control
+    // can say that word to activate it (WCAG 2.5.3, Label in Name).
+    btn.setAttribute("aria-label", `${shown} theme. Activate to change.`);
   }
   refreshPalette();
 }
@@ -886,6 +910,22 @@ function initTheme() {
     ripple(r.left + r.width / 2, r.top + r.height / 2, 1);
   });
   lightMQ.addEventListener?.("change", () => { if (pref === "system") applyTheme(pref); });
+  // A choice made in another tab lands here too. Neither path writes back:
+  // a stale queued hue event must not store an old value over a newer one.
+  window.addEventListener("storage", (ev) => {
+    let local = null;
+    try { local = window.localStorage; } catch (e) { /* storage may be blocked */ }
+    if (ev.storageArea && local && ev.storageArea !== local) return;
+    if (ev.key === "eido-theme" || ev.key === null) {
+      const next = THEMES.includes(ev.newValue) ? ev.newValue : "system";
+      if (next === pref) return;
+      pref = next;
+      applyTheme(pref);
+    } else if (ev.key === "eido-tide-hue") {
+      const hue = parseInt(ev.newValue || "", 10);
+      if (isFinite(hue)) applyHue(hue, false);
+    }
+  });
 }
 
 async function copyText(text) {
@@ -930,6 +970,26 @@ function initCopy() {
     btn._t = setTimeout(() => { btn.textContent = label; delete btn.dataset.state; if (latest()) status.textContent = ""; }, 1800);
   });
 }
+function initRangeText() {
+  // A slider prints a formatted value in its <output>: off, 1/60, 0.0%,
+  // 512². Without this, assistive technology states the raw number in
+  // the input instead. Copy the printed text into aria-valuetext, and
+  // watch the output so writes from page scripts follow. An empty output
+  // removes the attribute. Seek bars have no output and keep the raw
+  // value for now.
+  for (const input of document.querySelectorAll('input[type="range"]')) {
+    const out = (input.id && document.querySelector(`output[for="${input.id}"]`))
+      || (input.dataset.range && document.querySelector(`output[data-range-output="${input.dataset.range}"]`));
+    if (!out) continue;
+    const sync = () => {
+      const text = out.textContent.trim();
+      if (text) input.setAttribute("aria-valuetext", text);
+      else input.removeAttribute("aria-valuetext");
+    };
+    sync();
+    new MutationObserver(sync).observe(out, { childList: true, characterData: true, subtree: true });
+  }
+}
 async function initSources() {
   // In parallel: the last block on a page does not wait for the ones before it.
   await Promise.all([...document.querySelectorAll("code[data-src]")].map(async (code) => {
@@ -960,7 +1020,17 @@ function boot() {
   document.body.prepend(medium);
   sizeMedium();
   cacheColumns();
-  window.addEventListener("resize", () => { sizeMedium(); cacheColumns(); for (const s of scenes) s.dirty = true; kick(); });
+// A drag or a phone browser chrome change fires a run of resize events.
+  // Coalesce them into one frame, which reads the final size.
+  let resizePending = false;
+  window.addEventListener("resize", () => {
+    if (resizePending) return;
+    resizePending = true;
+    requestAnimationFrame(() => {
+      resizePending = false;
+      sizeMedium(); cacheColumns(); for (const s of scenes) s.dirty = true; kick();
+    });
+  });
   // Moving to a display with a different density can keep the CSS size, so no resize fires.
   const watchDensity = () => {
     const mq = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
@@ -975,6 +1045,7 @@ function boot() {
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { last = 0; kick(); } });
   initTheme();
   initCopy();
+  initRangeText();
   initSources();
   initTelemetry();
   const mainEl = document.getElementById("main");
