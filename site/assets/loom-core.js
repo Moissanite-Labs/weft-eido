@@ -73,6 +73,18 @@ export function rippleAt(dist, age, speed, amp = 1, width = 60) {
   return amp * decay * env * Math.cos(off * LOOM.RIPPLE_K);
 }
 
+/**
+ * Where a horizontal line `dy` away from a ring's centre crosses the band
+ * between radii `inner` and `outer`: x lies in ±[from, to] of the centre.
+ * null if the line misses the band. Lets a thread skip everything a ripple
+ * cannot touch.
+ */
+export function bandSpan(dy, inner, outer) {
+  const y2 = dy * dy;
+  if (outer <= 0 || y2 >= outer * outer) return null;
+  return { from: inner > 0 && inner * inner > y2 ? Math.sqrt(inner * inner - y2) : 0, to: Math.sqrt(outer * outer - y2) };
+}
+
 /** Nearest and farthest distance from point (px, py) to a rectangle. */
 export function rectReach(px, py, rect) {
   const { left, top, width, height } = rect;
@@ -165,6 +177,15 @@ export function oklchToRgb(L, C, h) {
 }
 
 const css = ([r, g, b], a = 1) => (a >= 1 ? `rgb(${r} ${g} ${b})` : `rgb(${r} ${g} ${b} / ${Math.max(0, a).toFixed(3)})`);
+/** The same colour string for a repeated alpha is built once: figures ask for thousands a second. */
+function shades(rgb) {
+  const solid = css(rgb), made = new Array(1001);
+  return (a = 1) => {
+    if (a >= 1) return solid;
+    const k = a > 0 ? Math.round(a * 1000) : 0;
+    return made[k] ?? (made[k] = css(rgb, k / 1000));
+  };
+}
 
 /** Hue of voice i around a base hue. */
 export const voiceHue = (base, i) => wrapHue(base + VOICE_OFFSETS[((i % VOICE_OFFSETS.length) + VOICE_OFFSETS.length) % VOICE_OFFSETS.length]);
@@ -181,7 +202,9 @@ export function palette(hue, light) {
   const at = ([L, C], hh) => oklchToRgb(L, C, hh);
   const voices = VOICE_OFFSETS.map((off, i) => at([T.voice[0] + VOICE_LC[i][0] * (light ? -0.6 : 1), T.voice[1] + VOICE_LC[i][1]], h + off));
   const ink = at(T.ink, tint), ink2 = at(T.ink2, tint), muted = at(T.muted, tint), bg = at(T.bg, h + T.ground), thread = at(T.thread, tint);
-  const voiceRgb = (i = 0) => voices[((i % voices.length) + voices.length) % voices.length];
+  const wrap = (i) => ((i % voices.length) + voices.length) % voices.length;
+  const voiceRgb = (i = 0) => voices[wrap(i)];
+  const shade = voices.map(shades), threadShade = shades(thread);
   return {
     hue: h,
     light,
@@ -190,16 +213,38 @@ export function palette(hue, light) {
     line: css(ink, light ? 0.24 : 0.2),
     inkRgb: ink, bgRgb: bg,
     voiceRgb,
-    voice: (i = 0, a = 1) => css(voiceRgb(i), a),
-    crest: (a = 1) => css(voices[0], a),
-    trough: (a = 1) => css(voices[1], a),
-    node: (a = 1) => css(voices[2], a),
+    voice: (i = 0, a = 1) => shade[wrap(i)](a),
+    crest: shade[0],
+    trough: shade[1],
+    node: shade[2],
     /** A signed value: crest above zero, trough below, fading to nothing at zero. */
-    phase: (v, a = 1) => css(v >= 0 ? voices[0] : voices[1], a * Math.min(1, Math.abs(v))),
+    phase: (v, a = 1) => shade[v >= 0 ? 0 : 1](a * Math.min(1, Math.abs(v))),
     /** The thread colour of the medium itself. */
-    thread: (a) => css(thread, a),
+    thread: threadShade,
   };
 }
 
 /** Thread spacing for a viewport height: about 26 threads, never closer than 14 CSS px. */
 export const threadGap = (vh) => Math.max(14, vh / 26);
+
+/* ------------------------------------------------------------------ */
+/* Pace: how often, and how finely, the site draws                     */
+/* ------------------------------------------------------------------ */
+
+export const PACE = Object.freeze({
+  // Shortest gap between frames, in ms. Displays up to 100 Hz draw every
+  // refresh; 120, 144 and 240 Hz draw every second or third, evenly spaced.
+  FRAME_MS: 9.5,
+  // Shortest gap for things that move slowly: the medium at rest (under a
+  // pixel a frame) and figures that ask for it. Every second frame at 60 Hz.
+  CALM_MS: 24.5,
+  MEDIUM_SCALE: 1.5,   // finest backing scale of the medium
+  MEDIUM_PIXELS: 6e6,  // most pixels the medium may hold, unless 1:1 needs more
+});
+
+/** Backing scale of the medium. Its threads are faint hairlines behind the text, so it need not match a dense display. */
+export const mediumScale = (vw, vh, dpr) => Math.min(dpr, PACE.MEDIUM_SCALE, Math.max(1, Math.sqrt(PACE.MEDIUM_PIXELS / Math.max(1, vw * vh))));
+
+/** Ms until the resting medium is due again. 0 when it is due now, or was never drawn. */
+export const calmWakeDelay = (nowMs, mediumAt, calmMs = PACE.CALM_MS) =>
+  Number.isFinite(mediumAt) ? Math.max(0, mediumAt + calmMs - nowMs) : 0;

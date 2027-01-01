@@ -120,8 +120,14 @@ python3 -m http.server 8000
 
 The site has no boxes to fill in. A page is a `<main id="main">` of headings, paragraphs and `<canvas>` figures on
 the shared shell (thread nav, coda, `theme.js`, `loom.js`). A figure registers with `scene(canvas, { frame })` from
-`loom.js` and draws its settled state when motion is reduced. The pure parts, `loom-core.js` and `harmonic-math.js`,
+`loom.js` and draws its settled state when motion is reduced. Return `false` from `frame()` once the next frame would
+look the same, and the figure rests until `invalidate()`; set `calm: true` for one that moves slowly enough for half
+rate. The pure parts, `loom-core.js` and `harmonic-math.js`,
 are tested in Node like the modules.
+
+Each page carries a hand written `modulepreload` list, 78 links across 17 pages, so the runtime is fetched
+early. Scripts named by a `src` tag stay out of the list, because the browser finds them in the markup. Modules
+an inline script imports go in, with everything behind them. A site test pins each list to that rule.
 
 Pushes to `main` publish the site with GitHub Pages ([`.github/workflows/pages.yml`](.github/workflows/pages.yml)).
 
