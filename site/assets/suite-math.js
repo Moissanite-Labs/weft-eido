@@ -530,7 +530,7 @@ export function cosine(a, b) {
     const x = a[i] / scaleA, y = b[i] / scaleB;
     ab += x * y; aa += x * x; bb += y * y;
   }
-  return ab / Math.sqrt(aa * bb);
+  return ab / (Math.sqrt(aa) * Math.sqrt(bb));
 }
 
 /**

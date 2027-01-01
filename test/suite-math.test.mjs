@@ -201,6 +201,9 @@ test("extreme magnitudes scale instead of overflowing or underflowing", () => {
   close(M.frob([[1e-200]]), 1e-200, 1e-215);
   close(M.cosine([1e308, 1e308], [1e308, 1e308]), 1, 1e-12);
   close(M.cosine([1e-200, 0], [1e-200, 0]), 1, 1e-12);
+  close(M.cosine([1e100], [1e100]), 1, 1e-12);
+  close(M.cosine([1e-100], [1e-100]), 1, 1e-12);
+  close(M.cosine([1e150, 1e150], [1e150, 1e150]), 1, 1e-12);
   const huge = M.gramSchmidt([[1e308, 1e308]]);
   close(huge[0][0], Math.SQRT1_2, 1e-12);
   close(huge[0][1], Math.SQRT1_2, 1e-12);
