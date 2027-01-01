@@ -876,21 +876,33 @@ export function setupCondense(data, reading, options) {
     wrap.hidden = true;
     document.body.append(wrap);
     const fine = window.matchMedia("(pointer: fine)");
-    let running = false, x = 0, y = 0, cx = -1, cy = -1, moved = 0, raf = 0, last = 0;
+    let running = false, x = 0, y = 0, cx = -1, cy = -1, moved = 0, raf = 0, last = 0, shown = "";
+    // Button size and header bottom, read once and kept until the loop
+    // wakes from rest or the window resizes. The header is fixed, so its
+    // bottom does not move on scroll. Reading them every trailing frame
+    // forced layout work for values that had not changed.
+    let size = null;
+    // The loop rests when the button rests. Pointer move and resize wake it.
+    const kick = () => { if (running && !raf) { size = null; raf = requestAnimationFrame(frame); } };
     on(window, "pointermove", (ev) => {
       if (ev.pointerType !== "mouse") return;
       cx = ev.clientX; cy = ev.clientY; moved = performance.now();
+      kick();
     }, { passive: true });
+    on(window, "resize", () => { size = null; kick(); });
     function frame(t) {
       raf = 0;
       if (!running) return;
       const dt = last ? Math.min(0.05, (t - last) / 1000) : 0.016;
       last = t;
-      const w = wrap.offsetWidth, h = wrap.offsetHeight;
+      if (!size) size = { w: wrap.offsetWidth, h: wrap.offsetHeight, hb: headerBottom() };
+      const { w, h, hb } = size;
+      let trailing = false;
       if (fine.matches && cx >= 0) {
         const near = Math.hypot(cx - (x + w / 2), cy - (y + h / 2)) < 70;
         const busy = performance.now() - moved < 250;
         if (busy && !near) {
+          trailing = true;
           // Trail the cursor, a little behind and to the side, with a lazy wobble.
           const tx = cx + 26 + Math.sin(t / 340) * 10, ty = cy + 20 + Math.cos(t / 410) * 8;
           const k = 1 - Math.exp(-dt * 3.2);
@@ -899,15 +911,18 @@ export function setupCondense(data, reading, options) {
         }
       }
       x = clamp(x, 8, innerWidth - w - 8);
-      y = clamp(y, headerBottom() + 8, innerHeight - h - 8);
-      wrap.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
-      raf = requestAnimationFrame(frame);
+      y = clamp(y, hb + 8, innerHeight - h - 8);
+      const transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+      if (transform !== shown) { shown = transform; wrap.style.transform = transform; }
+      if (trailing) raf = requestAnimationFrame(frame);
+      else last = 0; // waking later starts with an ordinary frame, not a jump
     }
     return {
       get on() { return running; },
       start() {
         if (running || reducedMotion.matches) return;
         running = true;
+        size = null;
         wrap.hidden = false;
         html.classList.add("cx-wandering");
         // Start near the cursor, or above the panel on touch screens.
@@ -918,12 +933,16 @@ export function setupCondense(data, reading, options) {
       },
       stop() {
         running = false;
+        cancelAnimationFrame(raf);
+        raf = 0;
         wrap.hidden = true;
         html.classList.remove("cx-wandering");
       },
       destroy() { this.stop(); cancelAnimationFrame(raf); wrap.remove(); },
     };
   })();
+  // Reduced motion turned on mid-wander stops the button, as it stops the weave.
+  on(reducedMotion, "change", () => { if (reducedMotion.matches) wander.stop(); });
   on(window, "click", (ev) => {
     if (ev.target.closest?.(".cx-eli5, .cx-eli5-f")) {
       calmReading(0);
