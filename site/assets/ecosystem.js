@@ -73,8 +73,8 @@ const tension = () => clamp01(BOUNDS.TENSION_REST * S.rest + BOUNDS.TENSION_JERK
 
 const written = {};
 /** A variable on the root restyles the whole document, so write it only when it changed, at the precision printed below. */
-function setVar(name, value) {
-  const text = value.toFixed(2);
+function setVar(name, value, digits = 2) {
+  const text = value.toFixed(digits);
   if (written[name] === text) return;
   written[name] = text;
   document.documentElement.style.setProperty(name, text);
@@ -132,8 +132,15 @@ function initSuperposition() {
   if (!canvas || !input) return;
   let T = 0;       // time in base cycles
   let delta = 0;   // phase drift, accumulated from detuning
+  let painted = false;
   const setRatio = (r, fromPointer = false) => {
-    S.ratio = clamp(r, 1, 2);
+    const next = clamp(r, 1, 2);
+    // A vertical move keeps the pointer x, and a move past either end
+    // clamps to the same ratio. Neither needs a rewrite or a redraw.
+    // The first call still paints, at the starting ratio.
+    if (painted && next === S.ratio) return;
+    painted = true;
+    S.ratio = next;
     input.value = S.ratio.toFixed(3);
     if (out) out.textContent = S.ratio.toFixed(3);
     if (fromPointer) handle.invalidate();
@@ -435,7 +442,7 @@ function initField() {
 function initProjection() {
   const project = () => {
     const ar = clamp(window.innerWidth / Math.max(1, window.innerHeight), 0.62, 2.3);
-    document.documentElement.style.setProperty("--ar-w", ar.toFixed(3));
+    setVar("--ar-w", ar, 3);
   };
   project();
   if (typeof ResizeObserver === "function") new ResizeObserver(project).observe(document.documentElement);

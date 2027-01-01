@@ -83,3 +83,42 @@ test("mountSimplexPad refuses bad options before touching the document", () => {
   assert.throws(() => mountSimplexPad(host, { labels: ["a", "b", "c"], hues: [NaN] }), TypeError);
   assert.throws(() => mountSimplexPad(host, { labels: ["a", "b", "c"], onChange: "x" }), TypeError);
 });
+
+test("the pad does not redraw or emit when the weights do not change", async () => {
+  const { mountSimplexPad } = await import("../src/simplex-pad.js");
+  class El {
+    constructor() { this.attrs = {}; this.style = {}; this.kids = []; this.handlers = {}; this.ariaWrites = 0; }
+    setAttribute(k, v) { this.attrs[k] = v; if (k === "aria-valuetext") this.ariaWrites += 1; }
+    appendChild(c) { this.kids.push(c); return c; }
+    addEventListener(t, f) { this.handlers[t] = f; }
+    setPointerCapture() {}
+    getBoundingClientRect() { return { left: 0, top: 0, width: 220, height: 220 }; }
+  }
+  let svg = null;
+  const realDocument = globalThis.document;
+  globalThis.document = { createElementNS: () => { const e = new El(); if (!svg) svg = e; return e; } };
+  try {
+    let calls = 0;
+    const pad = mountSimplexPad(new El(), { labels: ["a", "b", "c"], weights: [1, 0, 0], onChange: () => { calls += 1; } });
+    assert.equal(svg.ariaWrites, 1, "mount draws once");
+    pad.set([1, 0, 0]);
+    pad.set([2, 0, 0]);
+    pad.set([1, 0, 0]);
+    assert.equal(calls, 0, "setting the current blend emits nothing");
+    assert.equal(svg.ariaWrites, 1, "setting the current blend draws nothing");
+    pad.set([0, 1, 0]);
+    pad.set([0, 1, 0]);
+    assert.equal(calls, 1, "a new blend emits once, its repeat does not");
+    svg.handlers.pointerdown({ clientX: 110, clientY: 18, pointerId: 1 });
+    assert.equal(calls, 2, "pressing the top vertex moves the blend");
+    svg.handlers.pointermove({ clientX: 110, clientY: -50 });
+    svg.handlers.pointermove({ clientX: 90, clientY: -80 });
+    assert.equal(calls, 2, "dragging outside the vertex stays on the same blend");
+    assert.deepEqual(pad.get(), [1, 0, 0]);
+    svg.handlers.keydown({ key: "ArrowUp", preventDefault() {} });
+    assert.equal(calls, 2, "an arrow key into the boundary emits nothing");
+  } finally {
+    if (realDocument === undefined) delete globalThis.document;
+    else globalThis.document = realDocument;
+  }
+});
