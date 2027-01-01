@@ -52,14 +52,19 @@ function harness() {
       delete action.handlers[type];
     },
   };
-  const kpi = { textContent: "start" };
+  const kpi = { dataset: { kpi: "n" }, textContent: "start" };
+  // The merged mount reads the stage through querySelectorAll, checks a
+  // dataset name off every control and readout, and writes KPIs through
+  // interpolated selectors, so the stand-ins answer those selectors.
   const root = {
-    querySelector: (selector) => {
-      if (selector === "[data-stage]") return canvas;
-      if (selector.includes("data-kpi")) return kpi;
-      return null;
+    querySelectorAll: (selector) => {
+      if (selector === "[data-stage]") return [canvas];
+      if (selector === "[data-action]") return [action];
+      if (selector === "[data-kpi]") return [kpi];
+      const kpiName = /^\[data-kpi="([^"]*)"\]$/.exec(selector);
+      if (kpiName) return kpi.dataset.kpi === kpiName[1] ? [kpi] : [];
+      return [];
     },
-    querySelectorAll: (selector) => (selector === "[data-action]" ? [action] : []),
   };
   const restore = () => {
     globalThis.window = previousWindow;
