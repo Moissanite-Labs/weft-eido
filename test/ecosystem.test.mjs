@@ -44,7 +44,7 @@ test("the record derives from the places, not a parallel list", () => {
 
 test("site styles obey the causal bans", () => {
   for (const [name, css] of [["site.css", siteCss], ["ecosystem.css", ecoCss]]) {
-    assert.deepEqual(cssViolations(css), [], `${name} breaks a style ban`);
+assert.deepEqual(cssViolations(css), [], `${name} breaks a style ban`);
   }
   assert.match(ecoCss, /aspect-ratio:\s*var\(--ar-w\)/, "field aspect comes from the projection");
   assert.match(js, /ResizeObserver/, "projection is observer-driven");

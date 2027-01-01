@@ -365,6 +365,7 @@ const units = new Map();     // element → { front, start }
 const isUnit = new WeakSet();
 let unfoldOn = false;
 let pendingEntry = [];
+let unfoldObserver = null;
 
 const unitIO = "IntersectionObserver" in window
   ? new IntersectionObserver((entries) => {
@@ -402,7 +403,7 @@ function expandTall(els) {
 }
 
 function addUnit(el, hold = false) {
-  if (isUnit.has(el)) return;
+  if (!unfoldOn || isUnit.has(el)) return;
   if (!el.getClientRects().length) return; // no box (display: none): nothing to reveal
   isUnit.add(el);
   units.set(el, { front: null, hold });
@@ -418,7 +419,15 @@ function finishUnit(el) {
   if (!el.getAttribute("style")) el.removeAttribute("style");
 }
 
+// Showing every block also ends unfolding for this visit. Without this the
+// mutation observer keeps hiding blocks added after print, a reduced-motion
+// change, or a boot failure, and the page hides content it promised not to.
 function revealAll() {
+  unfoldOn = false;
+  pendingEntry = [];
+  unfoldObserver?.disconnect();
+  unfoldObserver = null;
+  genesis = null;
   for (const el of [...units.keys()]) finishUnit(el);
   root.classList.remove("loom-pending");
 }
@@ -430,7 +439,7 @@ function initUnfold(mainEl, held) {
   for (const el of expandTall(topmostUnits(mainEl))) if (!held.has(el)) addUnit(el);
   for (const el of held) addUnit(el, true);
   root.classList.remove("loom-pending");
-  new MutationObserver((records) => {
+  unfoldObserver = new MutationObserver((records) => {
     for (const r of records) for (const node of r.addedNodes) {
       if (node.nodeType !== 1 || !mainEl.contains(node)) continue;
       // Already inside a unit (pending or revealed): it arrives with its parent.
@@ -438,10 +447,12 @@ function initUnfold(mainEl, held) {
       for (let p = node.parentElement; p && p !== mainEl; p = p.parentElement) if (isUnit.has(p)) { inside = true; break; }
       if (!inside) for (const el of expandTall(topmostUnits(node))) { addUnit(el); }
     }
-  }).observe(mainEl, { childList: true, subtree: true });
+  });
+  unfoldObserver.observe(mainEl, { childList: true, subtree: true });
   window.addEventListener("beforeprint", revealAll);
   // Focus never lands on something still hidden: a block reached by keyboard unfolds at once.
   document.addEventListener("focusin", (ev) => {
+    if (!unfoldOn) return;
     for (let p = ev.target; p && p !== mainEl; p = p.parentElement) if (units.has(p)) finishUnit(p);
   });
 }
