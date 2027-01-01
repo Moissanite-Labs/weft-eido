@@ -9,9 +9,22 @@
 
 const TAU = Math.PI * 2;
 
+// The bounds were trusted. String, boolean, and null bounds coerced,
+// an infinite bound was accepted, and a NaN bound threw an error naming
+// the wrong argument. rangeProgress coerced its value, read 0 or NaN
+// for an infinite bound, and overflowed on a huge finite span. Value
+// and bounds are now checked by name, and the percent is computed in
+// halves so the span cannot overflow.
+function checkFinite(name, value) {
+  if (!Number.isFinite(value)) throw new TypeError(`${name} must be a finite number`);
+  return value;
+}
+
 export function clamp(value, min, max) {
-  if (!Number.isFinite(value)) throw new TypeError("value must be finite");
-  if (!(min <= max)) throw new RangeError("min must be <= max");
+  checkFinite("value", value);
+  checkFinite("min", min);
+  checkFinite("max", max);
+  if (min > max) throw new RangeError("min must be <= max");
   return Math.min(max, Math.max(min, value));
 }
 
@@ -26,9 +39,12 @@ export function seededRandom(seed) {
 }
 
 export function rangeProgress(value, min, max) {
+  checkFinite("value", value);
+  checkFinite("min", min);
+  checkFinite("max", max);
   if (!(min < max)) throw new RangeError("min must be < max");
-  const v = clamp(Number(value), min, max);
-  return ((v - min) / (max - min)) * 100;
+  const v = clamp(value, min, max);
+  return ((v / 2 - min / 2) / (max / 2 - min / 2)) * 100;
 }
 
 // formatMetric trusted its options. A fractional precision truncated
@@ -908,7 +924,7 @@ export function mountResearchExplainer(root, config) {
         // range input with no min or max syncs on the defaults 0 and 100
         // instead of throwing.
         const { min, max } = rangeBounds(input);
-        const progress = `${rangeProgress(input.value, min, max).toFixed(1)}%`;
+        const progress = `${rangeProgress(Number(input.value), min, max).toFixed(1)}%`;
         if (input.style.getPropertyValue?.("--progress") !== progress) input.style.setProperty("--progress", progress);
         // Outputs are matched by dataset, so a name carrying a quote still
         // reaches its readout, and every output for the name updates.
