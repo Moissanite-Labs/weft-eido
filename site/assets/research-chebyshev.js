@@ -99,7 +99,7 @@ function initControls() {
   bench?.addEventListener("click", () => { state.eps = EPS_BENCH; if (inEps) inEps.value = "0.0165"; changed(); });
   listeners.push(paint);
   toInputs(); paint();
-  return { setAlpha(a) { state.alpha = fix(controlValue(a, 0, 0.3, Number(state.alpha)), 3); state.preset = null; toInputs(); changed(); } };
+  return { setAlpha(a) { const next = fix(controlValue(a, 0, 0.3, Number(state.alpha)), 3); if (next === state.alpha && state.preset === null) return; state.alpha = next; state.preset = null; toInputs(); changed(); } };
 }
 
 /* ================================================================== */
