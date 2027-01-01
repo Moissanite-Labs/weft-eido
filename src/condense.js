@@ -47,9 +47,17 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
 /* ---------------------------------------------------------------- pure */
 
+// The text helpers take strings. A missing text coerced to the word "null"
+// would hash as that word and match a real passage, so a non-string throws
+// here with the function named.
+function checkText(value, name) {
+  if (typeof value !== "string") throw new TypeError(`${name} text must be a string`);
+  return value;
+}
+
 /** Collapse runs of whitespace to one space and trim: what is hashed. */
 export function normalizeText(s) {
-  return String(s).replace(/\s+/g, " ").trim();
+  return checkText(s, "normalizeText").replace(/\s+/g, " ").trim();
 }
 
 /**
@@ -57,7 +65,7 @@ export function normalizeText(s) {
  * Hashing is over UTF-16 code units, so it matches `String.prototype.charCodeAt`.
  */
 export function hashText(s) {
-  const t = normalizeText(s);
+  const t = normalizeText(checkText(s, "hashText"));
   let h = 0x811c9dc5;
   for (let i = 0; i < t.length; i++) {
     h ^= t.charCodeAt(i);
@@ -68,7 +76,7 @@ export function hashText(s) {
 
 /** Count whitespace-separated words in plain text. */
 export function countWords(text) {
-  return (String(text).match(/\S+/g) || []).length;
+  return (checkText(text, "countWords").match(/\S+/g) || []).length;
 }
 
 /**
@@ -76,7 +84,7 @@ export function countWords(text) {
  * punctuation keeps its own text so it can still match itself.
  */
 export function wordKey(word) {
-  const t = String(word).trim().toLowerCase();
+  const t = checkText(word, "wordKey").trim().toLowerCase();
   return t.replace(/[^\p{L}\p{N}]/gu, "") || t;
 }
 
@@ -85,6 +93,12 @@ export function wordKey(word) {
  * indices. These words stay put while the rest are struck out or written in.
  */
 export function keepers(a, b) {
+  for (const [keys, name] of [[a, "keepers first argument"], [b, "keepers second argument"]]) {
+    if (!Array.isArray(keys)) throw new TypeError(`${name} must be an array of strings`);
+    for (const key of keys) {
+      if (typeof key !== "string") throw new TypeError(`${name} entries must be strings`);
+    }
+  }
   const n = a.length, m = b.length, w = m + 1;
   const dp = new Uint32Array((n + 1) * w);
   for (let i = n - 1; i >= 0; i--)
@@ -105,7 +119,36 @@ export function keepers(a, b) {
  * is automatic only up to Concise, Terse and Caveman, and on to TL;DR when the page has
  * sections to fold (`canFold`). ELI5 is never reached this way.
  */
-export function nextLevel(restless, level, sinceMs = Infinity, { canFold = true } = {}) {
+// The ratchet helpers take a score, a level, and boolean options. A string
+// score or level, a fractional level, or a "false" option is a wiring
+// mistake. It throws here with the argument named, instead of coercing, or
+// putting NaN on the panel meter.
+function checkRatchet(restless, level) {
+  if (typeof restless !== "number" || !Number.isFinite(restless)) {
+    throw new TypeError("restless must be a finite number");
+  }
+  if (!Number.isInteger(level) || level < 0 || level >= LEVELS.length) {
+    throw new TypeError(`level must be an integer from 0 to ${LEVELS.length - 1}`);
+  }
+}
+
+function checkRatchetOptions(options, known) {
+  if (options === undefined) return {};
+  const proto = options !== null && typeof options === "object" ? Object.getPrototypeOf(options) : undefined;
+  if (proto !== Object.prototype && proto !== null) throw new TypeError("options must be a plain object");
+  for (const key of Object.keys(options)) {
+    if (!known.includes(key)) throw new TypeError(`unknown option: ${key}`);
+    if (typeof options[key] !== "boolean") throw new TypeError(`${key} must be a boolean`);
+  }
+  return options;
+}
+
+export function nextLevel(restless, level, sinceMs = Infinity, options) {
+  checkRatchet(restless, level);
+  if (typeof sinceMs !== "number" || Number.isNaN(sinceMs)) {
+    throw new TypeError("sinceMs must be a number");
+  }
+  const { canFold = true } = checkRatchetOptions(options, ["canFold"]);
   const max = canFold ? TLDR : 3;
   if (level < max && restless >= STEP_AT[level] && sinceMs > STEP_GAP) return level + 1;
   return null;
@@ -113,6 +156,7 @@ export function nextLevel(restless, level, sinceMs = Infinity, { canFold = true 
 
 /** True when the floating ELI5 button should come looking: still skimming at TL;DR. */
 export function shouldWander(restless, level) {
+  checkRatchet(restless, level);
   return level === TLDR && restless >= WANDER_AT;
 }
 
@@ -120,7 +164,10 @@ export function shouldWander(restless, level) {
  * How full the panel meter is, 0 to 1: progress toward the next squeeze, or at TL;DR toward the
  * ELI5 button coming to find you.
  */
-export function meterFill(restless, level, { canFold = true, off = false, wandering = false, eli5 = true } = {}) {
+export function meterFill(restless, level, options) {
+  checkRatchet(restless, level);
+  const { canFold = true, off = false, wandering = false, eli5 = true } =
+    checkRatchetOptions(options, ["canFold", "off", "wandering", "eli5"]);
   if (off) return 0;
   if (level < 3 || (canFold && level < TLDR)) {
     const base = level ? SPENT : 0;
@@ -134,6 +181,32 @@ const HEX8 = /^[0-9a-f]{8}$/;
 const UNSAFE = /<\s*(script|iframe|object|embed)\b|\son[a-z]+\s*=|javascript:/i;
 const plain = (html) => String(html).replace(/<[^>]*>/g, "");
 
+// The data helpers take plain options and plain lists. A mistyped key, a
+// "false" option, or a string list is a wiring mistake. It throws here with
+// the option or argument named, instead of dropping in silence or writing an
+// "undefined" key into the data.
+function checkPlain(value, name, known) {
+  const proto = value !== null && typeof value === "object" ? Object.getPrototypeOf(value) : undefined;
+  if (proto !== Object.prototype && proto !== null) throw new TypeError(`${name} must be a plain object`);
+  for (const key of Object.keys(value)) {
+    if (!known.includes(key)) throw new TypeError(`unknown ${name} option: ${key}`);
+  }
+  return value;
+}
+
+function checkPassages(passages, name) {
+  if (!Array.isArray(passages)) throw new TypeError(`${name} must be an array`);
+  const seen = new Set();
+  for (const p of passages) {
+    if (!p || typeof p !== "object" || Array.isArray(p)) throw new TypeError(`${name} entries must be objects`);
+    if (typeof p.hash !== "string" || !HEX8.test(p.hash)) throw new TypeError(`${name} hash must be eight lowercase hex digits`);
+    if (typeof p.text !== "string") throw new TypeError(`${name} text must be a string`);
+    if (seen.has(p.hash)) throw new TypeError(`duplicate ${name} hash: ${p.hash}`);
+    seen.add(p.hash);
+  }
+  return passages;
+}
+
 /**
  * Check a parsed `condensed.json`. Returns a list of problems, empty when it is sound.
  * Options: `against` is `{ passages: [{hash, text}], sectionIds: [string] }` from the page
@@ -141,7 +214,23 @@ const plain = (html) => String(html).replace(/<[^>]*>/g, "");
  * the writing rules (each level shorter than the one before; TL;DR at most 15 words,
  * ELI5 at most 40).
  */
-export function validateCondensed(data, { against = null, strict = false } = {}) {
+export function validateCondensed(data, options = {}) {
+  checkPlain(options, "options", ["against", "strict"]);
+  const { against = null, strict = false } = options;
+  if (typeof strict !== "boolean") throw new TypeError("strict must be a boolean");
+  if (against !== null) {
+    checkPlain(against, "against", ["passages", "sectionIds"]);
+    if (against.passages !== undefined) checkPassages(against.passages, "against.passages");
+    if (against.sectionIds !== undefined) {
+      if (!Array.isArray(against.sectionIds)) throw new TypeError("against.sectionIds must be an array");
+      const seen = new Set();
+      for (const id of against.sectionIds) {
+        if (typeof id !== "string" || !id.trim()) throw new TypeError("against.sectionIds entries must be non-blank strings");
+        if (seen.has(id)) throw new TypeError(`duplicate against.sectionIds entry: ${id}`);
+        seen.add(id);
+      }
+    }
+  }
   const out = [];
   const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
   if (!isObj(data)) return ["condensed data must be a JSON object"];
@@ -218,7 +307,16 @@ export function validateCondensed(data, { against = null, strict = false } = {})
  * passage's text and each section's title so a writer or an LLM can see what to condense.
  * The runtime ignores `source`; delete it before publishing if size matters.
  */
-export function skeleton(passages, sections = [], { source = true } = {}) {
+export function skeleton(passages, sections = [], options = {}) {
+  checkPlain(options, "options", ["source"]);
+  const { source = true } = options;
+  if (typeof source !== "boolean") throw new TypeError("source must be a boolean");
+  checkPassages(passages, "passages");
+  if (!Array.isArray(sections)) throw new TypeError("sections must be an array");
+  for (const section of sections) {
+    if (!section || typeof section !== "object" || Array.isArray(section)) throw new TypeError("sections entries must be objects");
+    if (typeof section.title !== "string") throw new TypeError("sections title must be a string");
+  }
   const data = { version: 1, levels: LEVELS.slice(0, 4), blocks: {}, headings: {}, tldr: {}, eli5: {} };
   const src = { blocks: {}, sections: {} };
   for (const p of passages) {
@@ -244,6 +342,50 @@ const DEFAULT_SKIP = "pre, code, button, label, form, figure, table, nav, aside,
 const OWN = ".cx-sum, .cx-peek, .cx-ui, .cx-eli5-slot, .cx-eli5-float";
 const defaultSectionId = (el) => el.id || (el.classList.contains("abstract") ? "abstract" : "");
 
+// A wrong option shape fails at the call, naming the option, instead of
+// returning the wrong list in silence or failing later inside the page work.
+function checkExtractCall(root, options, keys) {
+  if (root === undefined) root = typeof document !== "undefined" ? document : undefined;
+  if (root === null || typeof root !== "object" || typeof root.querySelectorAll !== "function") {
+    throw new TypeError("root must be an element or document");
+  }
+  if (options === undefined) return [root, {}];
+  const proto = options !== null && typeof options === "object" ? Object.getPrototypeOf(options) : undefined;
+  if (proto !== Object.prototype && proto !== null) {
+    throw new TypeError("options must be a plain object");
+  }
+  for (const key of Object.keys(options)) {
+    if (!keys.has(key)) throw new TypeError(`unknown option: ${key}`);
+  }
+  const o = options;
+  if (o.minWords !== undefined && (!Number.isInteger(o.minWords) || o.minWords < 0)) {
+    throw new TypeError("minWords must be an integer of at least 0");
+  }
+  if (o.sectionId !== undefined && typeof o.sectionId !== "function") {
+    throw new TypeError("sectionId must be a function");
+  }
+  if (o.article !== undefined && typeof o.article !== "string") {
+    throw new TypeError("article must be a string");
+  }
+  for (const key of ["sections", "heading"]) {
+    if (o[key] !== undefined && (typeof o[key] !== "string" || !o[key].trim())) {
+      throw new TypeError(`${key} must be a non-empty string`);
+    }
+  }
+  if (o.blocks !== undefined &&
+      !((typeof o.blocks === "string" && o.blocks.trim()) ||
+        (o.blocks !== null && typeof o.blocks === "object" && typeof o.blocks[Symbol.iterator] === "function"))) {
+    throw new TypeError("blocks must be a non-empty string or an iterable of elements");
+  }
+  if (o.skip !== undefined && o.skip !== false && o.skip !== null && o.skip !== "" &&
+      (typeof o.skip !== "string" || !o.skip.trim())) {
+    throw new TypeError("skip must be a non-empty string, or false to switch it off");
+  }
+  return [root, o];
+}
+const PASSAGE_OPTION_KEYS = new Set(["blocks", "skip", "minWords", "article", "sections", "sectionId"]);
+const SECTION_OPTION_KEYS = new Set(["article", "sections", "heading", "sectionId"]);
+
 /**
  * The passages the module would condense in `root`, with their hash and normalised text.
  * Same rule as the reading score: the elements matching `blocks`, outside `skip`, with no
@@ -251,8 +393,10 @@ const defaultSectionId = (el) => el.id || (el.classList.contains("abstract") ? "
  * has not been condensed (no `condensed.json` yet, or at level 0), because the hash is of the
  * text as it stands. Returns `[{ el, hash, text, words, section }]`.
  */
-export function extractPassages(root = document, { blocks = DEFAULT_BLOCKS, skip = DEFAULT_SKIP, minWords = 4, article = "article.paper", sections = "section", sectionId = defaultSectionId } = {}) {
-  const els = typeof blocks === "string" ? [...root.querySelectorAll(blocks)] : [...blocks];
+export function extractPassages(root, options) {
+  const [checkedRoot, { blocks = DEFAULT_BLOCKS, skip = DEFAULT_SKIP, minWords = 4, article = "article.paper", sections = "section", sectionId = defaultSectionId }] =
+    checkExtractCall(root, options, PASSAGE_OPTION_KEYS);
+  const els = typeof blocks === "string" ? [...checkedRoot.querySelectorAll(blocks)] : [...blocks];
   return els
     .filter((el) => !(skip && el.closest(skip)) && !el.closest(OWN) && !el.querySelector("p, li"))
     .map((el) => {
@@ -264,9 +408,11 @@ export function extractPassages(root = document, { blocks = DEFAULT_BLOCKS, skip
 }
 
 /** The sections that can fold: `[{ el, id, title }]`, for `skeleton`. Same options as `setupCondense`. */
-export function extractSections(root = document, { article = "article.paper", sections = "section", heading = ":scope > h2", sectionId = defaultSectionId } = {}) {
+export function extractSections(root, options) {
+  const [checkedRoot, { article = "article.paper", sections = "section", heading = ":scope > h2", sectionId = defaultSectionId }] =
+    checkExtractCall(root, options, SECTION_OPTION_KEYS);
   const sel = article ? `${article} ${sections}` : sections;
-  return [...root.querySelectorAll(sel)]
+  return [...checkedRoot.querySelectorAll(sel)]
     .map((el) => {
       const h = el.querySelector(heading);
       const id = sectionId(el);
@@ -282,16 +428,39 @@ export function extractSections(root = document, { article = "article.paper", se
  * request itself, so a page that may lack the file can inline it instead. With
  * `optional: false` the promise rejects instead of resolving to null.
  */
-export async function loadCondensed(source, { optional = true } = {}) {
+export async function loadCondensed(source, options) {
+  // A wrong call shape is a wiring mistake, not a missing file. It rejects
+  // with the option named, whether or not the load itself is optional.
+  if (options !== undefined) {
+    const proto = options !== null && typeof options === "object" ? Object.getPrototypeOf(options) : undefined;
+    if (proto !== Object.prototype && proto !== null) throw new TypeError("options must be a plain object");
+    for (const key of Object.keys(options)) {
+      if (key !== "optional") throw new TypeError(`unknown option: ${key}`);
+    }
+    if (options.optional !== undefined && typeof options.optional !== "boolean") {
+      throw new TypeError("optional must be a boolean");
+    }
+  }
+  const optional = options?.optional ?? true;
+  const fromElement = source !== null && typeof source === "object" && "textContent" in source;
+  if (source !== undefined && source !== null &&
+      !(typeof source === "string" && source.trim()) &&
+      !(typeof URL !== "undefined" && source instanceof URL) &&
+      !(fromElement && typeof source.textContent === "string")) {
+    throw new TypeError("source must be a non-empty string, a URL, or an element holding JSON");
+  }
   try {
     let data;
-    if (source && typeof source === "object" && "textContent" in source) data = JSON.parse(source.textContent);
+    if (fromElement) data = JSON.parse(source.textContent);
     else {
       const r = await fetch(source ?? new URL("condensed.json", location.href));
       if (!r.ok) throw new Error(`condensed data: ${r.status} ${r.statusText}`);
       data = await r.json();
     }
-    if (!data || typeof data.blocks !== "object") throw new Error("condensed data has no blocks");
+    if (!data || typeof data !== "object" || Array.isArray(data) ||
+        !data.blocks || typeof data.blocks !== "object" || Array.isArray(data.blocks)) {
+      throw new Error("condensed data has no blocks");
+    }
     return data;
   } catch (err) {
     if (optional) return null;
@@ -372,11 +541,69 @@ function checkSetupArgs(data, reading) {
   }
 }
 
-export function setupCondense(data, reading, options = {}) {
+const CONDENSE_OPTION_KEYS = new Set([
+  "root", "article", "sections", "heading", "sectionId", "panel",
+  "storage", "eli5", "params", "header", "scroller", "noun",
+]);
+
+// A wrong option shape fails at the setup call, naming the option, instead of
+// mounting with a wrong value or failing later inside the page work.
+function checkCondenseOptions(options) {
+  if (options === undefined) return {};
+  const proto = options !== null && typeof options === "object" ? Object.getPrototypeOf(options) : undefined;
+  if (proto !== Object.prototype && proto !== null) {
+    throw new TypeError("options must be a plain object");
+  }
+  for (const key of Object.keys(options)) {
+    if (!CONDENSE_OPTION_KEYS.has(key)) throw new TypeError(`unknown option: ${key}`);
+  }
+  const o = options;
+  if (o.eli5 !== undefined && typeof o.eli5 !== "boolean") {
+    throw new TypeError("eli5 must be a boolean");
+  }
+  if (o.params !== undefined && typeof o.params !== "boolean" && !(o.params instanceof URLSearchParams)) {
+    throw new TypeError("params must be a boolean or a URLSearchParams");
+  }
+  if (o.storage !== undefined && o.storage !== false &&
+      (typeof o.storage !== "string" || !o.storage.trim())) {
+    throw new TypeError("storage must be false or a non-empty string");
+  }
+  if (o.noun !== undefined && (typeof o.noun !== "string" || !o.noun.trim())) {
+    throw new TypeError("noun must be a non-empty string");
+  }
+  if (o.sectionId !== undefined && typeof o.sectionId !== "function") {
+    throw new TypeError("sectionId must be a function");
+  }
+  for (const key of ["article", "header"]) {
+    if (o[key] !== undefined && typeof o[key] !== "string") {
+      throw new TypeError(`${key} must be a string`);
+    }
+  }
+  for (const key of ["sections", "heading"]) {
+    if (o[key] !== undefined && (typeof o[key] !== "string" || !o[key].trim())) {
+      throw new TypeError(`${key} must be a non-empty string`);
+    }
+  }
+  const isElement = (v) => typeof Element !== "undefined" && v instanceof Element;
+  if (o.root !== null && o.root !== undefined && !isElement(o.root) &&
+      (typeof o.root !== "object" || typeof o.root.querySelectorAll !== "function")) {
+    throw new TypeError("root must be an element or document");
+  }
+  if (o.scroller !== null && o.scroller !== undefined && !isElement(o.scroller)) {
+    throw new TypeError("scroller must be an element");
+  }
+  if (o.panel !== undefined && typeof o.panel !== "boolean" && !isElement(o.panel)) {
+    throw new TypeError("panel must be a boolean or an element");
+  }
+  return o;
+}
+
+export function setupCondense(data, reading, options) {
+  options = checkCondenseOptions(options);
   checkSetupArgs(data, reading);
-  if (typeof document === "undefined" || !data || !reading) return null;
+  if (typeof document === "undefined" || !data || typeof data.blocks !== "object" || !reading?.blocks) return null;
   const {
-    root = document,
+    root: rootOpt = null,
     article = "article.paper",
     sections: sectionSel = "section",
     heading = ":scope > h2",
@@ -389,9 +616,14 @@ export function setupCondense(data, reading, options = {}) {
     scroller = null,
     noun = "paper",
   } = options;
+  const root = rootOpt ?? document;
 
   const ac = new AbortController();
   const on = (target, type, fn, opts) => target.addEventListener(type, fn, { ...opts, signal: ac.signal });
+  // Host callbacks are notices, not gates: a throw from one must not stop
+  // a level change, a render, or teardown halfway through the page.
+  const calmReading = (v) => { try { reading.calm?.(v); } catch { /* notice only */ } };
+  const recountReading = (el) => { try { reading.recount?.(el); } catch { /* notice only */ } };
   const store = {
     get: (k) => { if (storage === false) return null; try { return localStorage.getItem(`${storage}${k}`); } catch { return null; } },
     set: (k, v) => { if (storage === false) return; try { v === null ? localStorage.removeItem(`${storage}${k}`) : localStorage.setItem(`${storage}${k}`, v); } catch { /* not kept */ } },
@@ -528,7 +760,7 @@ export function setupCondense(data, reading, options = {}) {
     if (it.passage) {
       it.el.classList.toggle("cx-condensed", to > 0);
       it.el.dataset.cx = LEVELS[to];
-      reading.recount?.(it.el);
+      recountReading(it.el);
     }
   }
 
@@ -745,7 +977,7 @@ export function setupCondense(data, reading, options = {}) {
   })();
   on(window, "click", (ev) => {
     if (ev.target.closest?.(".cx-eli5, .cx-eli5-f")) {
-      reading.calm?.(0);
+      calmReading(0);
       setLevel(ELI5, "eli5");
     }
   });
@@ -783,12 +1015,12 @@ export function setupCondense(data, reading, options = {}) {
         <button class="attn-icon attn-pop-close" type="button" aria-label="Close">${icon.close}</button>
         <div class="attn-pop-body">
           <h2 id="cx-pop-title">Condensing prose</h2>
-          <p>This ${noun} notices how you read it. Read at a steady pace and it stays as written.</p>
+          <p>This <span class="cx-noun"></span> notices how you read it. Read at a steady pace and it stays as written.</p>
           <p>Skim, scrolling past passages faster than they can be read, and the writing condenses to match: concise prose, then terse notes, then caveman, then one line per section. Only passages you have not read condense; the ones you read stay as they were.${withEli5 ? " Keep skimming even then, and an offer of a simpler explanation comes looking for you." : ""}</p>
-          <p>It only ever condenses. Calm reading does not bring the words back; you do, by picking a level on the panel or pressing <em>Back to full prose</em>. Your level is remembered for this ${noun} on this device.</p>
+          <p>It only ever condenses. Calm reading does not bring the words back; you do, by picking a level on the panel or pressing <em>Back to full prose</em>. Your level is remembered for this <span class="cx-noun"></span> on this device.</p>
           <h3>Reading a condensed passage</h3>
           <p>Condensed passages end with <span class="attn-kbd">≈</span>. Press and hold one to see it as written.</p>
-          <p>Every level is written ahead of time and checked against the ${noun}. The full text is the one to cite, and it is the one that prints. Reading is measured in your browser and nothing is sent anywhere.</p>
+          <p>Every level is written ahead of time and checked against the <span class="cx-noun"></span>. The full text is the one to cite, and it is the one that prints. Reading is measured in your browser and nothing is sent anywhere.</p>
           <p class="attn-pop-foot">To stop it, press <span class="attn-kbd" aria-label="the close button">×</span> on the panel.</p>
         </div>
       </div>
@@ -820,6 +1052,8 @@ export function setupCondense(data, reading, options = {}) {
         ${icon.mark}
         <span class="cx-badge" aria-hidden="true" hidden></span>
       </button>`;
+    // The noun comes from the caller, so it goes in as text, never as HTML.
+    box.querySelectorAll(".cx-noun").forEach((el) => { el.textContent = noun; });
     (embedded ? panelOpt : document.body).append(box);
     const $ = (s) => box.querySelector(s);
     const panel = $(".attn-panel"), dock = $(".attn-dock"), pop = $(".attn-pop"), badge = $(".cx-badge");
@@ -865,7 +1099,7 @@ export function setupCondense(data, reading, options = {}) {
     };
 
     rungs.forEach((b) => on(b, "click", () => choose(+b.dataset.level)));
-    on(restore, "click", () => { reading.calm?.(0); setLevel(0, "chosen"); rungs[0].focus({ preventScroll: true }); });
+    on(restore, "click", () => { calmReading(0); setLevel(0, "chosen"); rungs[0].focus({ preventScroll: true }); });
     on($(".attn-help"), "click", () => {
       pop.hidden = !pop.hidden;
       if (!pop.hidden) $(".attn-pop-close").focus({ preventScroll: true });
@@ -929,9 +1163,11 @@ export function setupCondense(data, reading, options = {}) {
 
   // A level picked by the reader (a rung, or the handle): turns condensing back on if it was off.
   function choose(to) {
-    to = clamp(Math.round(to) || 0, 0, top);
+    if (destroyed) return;
+    if (!Number.isInteger(to)) throw new TypeError("setLevel level must be an integer");
+    to = clamp(to, 0, top);
     if (off) ui.setOff(false, false);
-    reading.calm?.(to ? SPENT : 0);
+    calmReading(to ? SPENT : 0);
     setLevel(to, "chosen");
     if (to === level) render(true); // e.g. turned back on at the same level
   }
@@ -946,7 +1182,7 @@ export function setupCondense(data, reading, options = {}) {
       const to = nextLevel(r, level, performance.now() - lastStep, { canFold });
       if (to !== null) {
         lastStep = performance.now();
-        reading.calm?.(SPENT); // the squeeze spends the pressure that caused it
+        calmReading(SPENT); // the squeeze spends the pressure that caused it
         setLevel(to, "auto");
       } else if (withEli5 && shouldWander(r, level) && !wander.on) {
         wander.start();
@@ -977,7 +1213,7 @@ export function setupCondense(data, reading, options = {}) {
         p.el.innerHTML = p.html[0];
         p.el.classList.remove("cx-condensed", "cx-editing", "cx-peeking");
         delete p.el.dataset.cx;
-        reading.recount?.(p.el);
+        recountReading(p.el);
       }
       for (const s of sections) {
         s.head.timers.forEach(clearTimeout);
