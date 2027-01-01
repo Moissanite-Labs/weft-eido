@@ -76,7 +76,9 @@ function mount(config) {
   const group = { dataset: { segmentGroup: "lens" }, querySelectorAll: () => segments };
   const outputs = [element({ rangeOutput: "radius" }), element({ rangeOutput: "radius" })];
   const range = element({ range: "radius" });
-  Object.assign(range, { min: "0", max: "2", value: "1" });
+  // The merged range bounds check reads the input type, so the stand-in
+  // carries type="range" the way a real range input does.
+  Object.assign(range, { type: "range", min: "0", max: "2", value: "1" });
   const root = {
     querySelector: (selector) => (selector === "[data-stage]" ? canvas : null),
     querySelectorAll: (selector) => {

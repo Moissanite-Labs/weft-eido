@@ -63,6 +63,9 @@ function harness({ controls = true } = {}) {
   const group = element({ segmentGroup: "lens" });
   group.querySelectorAll = () => [segA, segB];
   const range = element({ range: "radius" });
+  // The merged range bounds check reads the input type, so the stand-in
+  // carries type="range" the way a real range input does.
+  range.type = "range";
   range.min = "0";
   range.max = "2";
   range.value = "1";

@@ -68,6 +68,7 @@ function harness({ actions = [], groups = [], ranges = [], outputs = [] } = {}) 
     disconnect() {}
   };
   const stage = canvas();
+  const segmentButtons = groups.flatMap((group) => group.querySelectorAll("button[data-segment]"));
   const root = {
     querySelector: (selector) => {
       if (selector === "[data-stage]") return stage;
@@ -76,10 +77,22 @@ function harness({ actions = [], groups = [], ranges = [], outputs = [] } = {}) 
       );
       return output ?? null;
     },
+    // The merged mount reads the stage through querySelectorAll, checks
+    // every control name and part, and writes range outputs through
+    // interpolated selectors, so the stand-in answers each one from the
+    // same element lists. A range input answers both range selectors so
+    // the parts check sees it as a wired range input.
     querySelectorAll: (selector) => {
+      if (selector === "[data-stage]") return [stage];
       if (selector === "[data-action]") return actions;
       if (selector === "[data-segment-group]") return groups;
-      if (selector === "input[data-range]") return ranges;
+      if (selector === "[data-segment]") return segmentButtons;
+      if (selector === "input[data-range]" || selector === "[data-range]") return ranges;
+      if (selector === "[data-range-output]") return outputs;
+      const outputName = /^\[data-range-output="([^"]*)"\]$/.exec(selector);
+      if (outputName) {
+        return outputs.filter((output) => output.dataset.rangeOutput === outputName[1]);
+      }
       return [];
     },
   };

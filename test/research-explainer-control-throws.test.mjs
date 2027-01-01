@@ -68,6 +68,9 @@ function harness() {
   };
   const input = {
     dataset: { range: "radius" },
+    // The merged range bounds check reads the input type, so the
+    // stand-in carries type="range" the way a real range input does.
+    type: "range",
     min: "0",
     max: "10",
     value: "2",
