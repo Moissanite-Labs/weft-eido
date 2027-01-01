@@ -290,6 +290,56 @@ export function fitCanvasToDisplaySize(canvas, options = {}) {
 
 const mountedRoots = new WeakSet();
 
+function isPlainObject(value) {
+  if (value === null || typeof value !== "object") return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+function shapeName(value) {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "an array";
+  return `a ${typeof value}`;
+}
+
+/**
+ * Check the config shape before anything is wired. A callback that is not a
+ * function, or an `actions` value that is not a map, otherwise mounts clean
+ * and fails on first use, or leaves a readout stale with no error. Null and
+ * undefined count as absent. The state itself is not checked: a number or
+ * string state is a host choice that works today.
+ */
+function checkExplainerConfig(config) {
+  const gaps = [];
+  if (!isPlainObject(config)) {
+    throw new TypeError(
+      `research explainer config must be a plain object, got ${shapeName(config)}`,
+    );
+  }
+  for (const key of ["actions", "canvasOptions"]) {
+    const value = config[key];
+    if (value !== null && value !== undefined && !isPlainObject(value)) {
+      gaps.push(`${key} must be a plain object, got ${shapeName(value)}`);
+    }
+  }
+  if (isPlainObject(config.actions)) {
+    for (const [name, action] of Object.entries(config.actions)) {
+      if (typeof action !== "function") {
+        gaps.push(`actions.${name} must be a function, got ${shapeName(action)}`);
+      }
+    }
+  }
+  for (const key of ["segment", "range", "kpis", "render", "tick"]) {
+    const value = config[key];
+    if (value !== null && value !== undefined && typeof value !== "function") {
+      gaps.push(`${key} must be a function, got ${shapeName(value)}`);
+    }
+  }
+  if (gaps.length > 0) {
+    throw new TypeError(`research explainer config: ${gaps.join("; ")}`);
+  }
+}
+
 /** Mount actions, segmented buttons and live values inside `root`. */
 export function mountResearchExplainer(root, config) {
   // Parts outside the wiring stay silent: a segment button with no
@@ -585,7 +635,18 @@ export function mountResearchExplainer(root, config) {
   // carrying a quote still matches, and collect every gap. The targets
   // map keeps every target for a name, so duplicate readouts all update.
   const kpiReadouts = (forState) => {
-    const entries = Object.entries(config.kpis?.(forState) ?? {});
+    // A string or array return would otherwise be read as entries named by
+    // index, and a number would write nothing. Both leave the named
+    // readouts stale with no error, so the shape is checked before any
+    // target is written. This runs on every call, so the mount check and
+    // every render check the return the same way.
+    const kpiValues = config.kpis?.(forState);
+    if (kpiValues !== null && kpiValues !== undefined && !isPlainObject(kpiValues)) {
+      throw new TypeError(
+        `research explainer kpis must return a plain object, null, or undefined, got ${shapeName(kpiValues)}`,
+      );
+    }
+    const entries = Object.entries(kpiValues ?? {});
     const targets = new Map();
     for (const target of root.querySelectorAll("[data-kpi]")) {
       const name = target.dataset.kpi;
@@ -613,7 +674,7 @@ export function mountResearchExplainer(root, config) {
     if (gaps.length > 0) {
       throw new Error(`research explainer readouts do not match: ${gaps.join(", ")}`);
     }
-    const { width, height, ratio } = fitCanvasToDisplaySize(canvas, config.canvasOptions);
+    const { width, height, ratio } = fitCanvasToDisplaySize(canvas, config.canvasOptions ?? undefined);
     lastBox = { width, height };
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, width, height);
@@ -818,6 +879,16 @@ export function mountResearchExplainer(root, config) {
   if (unwired.length > 0) {
     throw new Error(`research explainer controls have no function handler: ${unwired.join(", ")}`);
   }
+
+  // The config shape is checked before any handler is registered, anything
+  // is observed, or anything renders. It runs after the read-only checks
+  // above, and after the wiring check in particular: a control whose
+  // handler is missing or is not a function is named by that check from
+  // the controls on the page, and this check names the shape gaps in the
+  // config itself, so a host fixes the wiring in one pass. It also runs
+  // before the readout comparison below, which calls kpis, so a kpis that
+  // is not a function is named here instead of throwing on the call.
+  checkExplainerConfig(config);
 
   // The mount compares the readouts before registering anything, so a
   // typo in one name fails here instead of shipping a readout frozen at
