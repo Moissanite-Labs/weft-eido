@@ -164,3 +164,67 @@ test("links drift only at high scores, are capped, and settle when the cursor is
   const settled = linkOffset({ ...input, still: 2 }, motionLevels(1));
   assert.ok(Math.hypot(...settled) < Math.hypot(...moving) * 0.3);
 });
+
+test("bad inputs are refused instead of poisoning the score", () => {
+  assert.throws(() => clamp01(NaN), TypeError);
+  assert.throws(() => clamp01("0.5"), TypeError);
+  assert.equal(clamp01(Infinity), 1);
+  assert.throws(() => smoothstep(0.5, 0.5, 0.5), RangeError);
+  assert.throws(() => smoothstep(1, 0, 0.5), RangeError);
+  assert.throws(() => countWords(null), TypeError);
+  assert.throws(() => isReadable("10"), TypeError);
+  assert.throws(() => dwellNeeded(100, 0), RangeError);
+  assert.throws(() => dwellNeeded(NaN), TypeError);
+  assert.throws(() => readReward(-10000), RangeError);
+  assert.throws(() => skipPenalty(-1000), RangeError);
+  assert.throws(() => skipPenalty(60, "yes"), TypeError);
+  assert.throws(() => statusFor(NaN, false), TypeError);
+  assert.throws(() => statusFor(5, false), RangeError);
+  assert.throws(() => shouldWarn(NaN, false), TypeError);
+  assert.throws(() => waveCap(NaN), TypeError);
+  assert.throws(() => waveCap(-1), RangeError);
+  assert.throws(() => motionLevels(NaN), TypeError);
+  assert.throws(() => motionLevels(5), RangeError);
+  assert.throws(() => setupReadingWeave({ pin: NaN }), TypeError);
+  assert.throws(() => setupReadingWeave({ wordsPerSecond: 0 }), RangeError);
+});
+
+test("samples and steps refuse bad time, ranges and shapes, and leave state alone", () => {
+  assert.throws(() => scrollSample(0, NaN, 100, 800), TypeError);
+  assert.throws(() => scrollSample(0, 100, -100, 800), RangeError);
+  assert.throws(() => scrollSample(0, 10, 100, -800), RangeError);
+  assert.throws(() => scrollSample(0, -50, 100, 800, 5), RangeError);
+  const cur = { x: 0, y: 0, t: 0, heading: 0, omega: 0, speed: 0, jolt: 0, still: 0, has: true };
+  assert.throws(() => cursorSample(cur, NaN, 0, 16), TypeError);
+  assert.deepEqual(cur, { x: 0, y: 0, t: 0, heading: 0, omega: 0, speed: 0, jolt: 0, still: 0, has: true });
+  assert.throws(() => cursorSample(cur, 100, 0, -1), RangeError);
+  assert.throws(() => cursorSample(null, 0, 0, 0), TypeError);
+  assert.throws(() => decayScrollSpeed(100, -1, 0), RangeError);
+  assert.throws(() => decayCursor(1, -1), RangeError);
+  assert.throws(() => isSteady(NaN, 0), TypeError);
+  assert.throws(() => scoreStep(NaN, quiet, 0.1), TypeError);
+  assert.throws(() => scoreStep(0.5, { ...quiet, scrollSpeed: 3000 }, -1), RangeError);
+  assert.throws(() => scoreStep(0.5, { ...quiet, jolt: 100 }, 0.1), RangeError);
+  assert.throws(() => scoreStep(0.5, { ...quiet, flips: "3", sinceScrollMs: 100 }, 0.1), RangeError);
+  assert.throws(() => scoreStep(0.5, null, 0.1), TypeError);
+});
+
+test("waves, field, words and links refuse bad shapes and ranges", () => {
+  assert.throws(() => makeWave(0, 0, 1, 2, seq(0.5)), RangeError);
+  assert.throws(() => makeWave(0, 0, 1, 0.5, () => 2), RangeError);
+  assert.throws(() => makeWave(0, 0, 1, 0.5, 5), TypeError);
+  const v = makeWave(0, 0, 1, 0.5, seq(0.5));
+  assert.throws(() => advanceWave(v, -1), RangeError);
+  assert.equal(v.age, 0);
+  assert.throws(() => waveField(NaN, 0, [], 0.9, 1), TypeError);
+  assert.throws(() => waveField(0, 0, null), TypeError);
+  assert.throws(() => waveField(0, 0, [{ ...v, len: 0 }]), RangeError);
+  assert.throws(() => wordDisplacement(NaN, motionLevels(1)), TypeError);
+  assert.throws(() => wordDisplacement(0.5, null), TypeError);
+  const input = { fx: 1, fy: 1, dx: 5, dy: 0, dist: 5, still: 0, speed: 1 };
+  assert.throws(() => linkOffset({ ...input, fx: NaN }, motionLevels(1)), TypeError);
+  assert.throws(() => linkOffset({ ...input, still: NaN }, motionLevels(1)), TypeError);
+  assert.throws(() => linkOffset({ ...input, dx: 1000 }, motionLevels(1)), RangeError);
+  assert.throws(() => linkOffset({ ...input, speed: 100 }, motionLevels(1)), RangeError);
+  assert.throws(() => linkOffset(null, motionLevels(1)), TypeError);
+});
