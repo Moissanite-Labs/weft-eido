@@ -73,10 +73,18 @@ function mount(config) {
   segments[0].attrs["aria-pressed"] = "true";
   segments[1].attrs["aria-pressed"] = "false";
   segments[2].attrs["aria-pressed"] = "false";
+  // The merged control type check reads tagName and type, so the segment
+  // stand-ins carry what a real type="button" button reports.
+  for (const segment of segments) {
+    segment.tagName = "BUTTON";
+    segment.type = "button";
+  }
   const group = { dataset: { segmentGroup: "lens" }, querySelectorAll: () => segments };
   const outputs = [element({ rangeOutput: "radius" }), element({ rangeOutput: "radius" })];
   const range = element({ range: "radius" });
-  Object.assign(range, { min: "0", max: "2", value: "1" });
+  // The merged range bounds check reads the input type, so the stand-in
+  // carries type="range" the way a real range input does.
+  Object.assign(range, { type: "range", min: "0", max: "2", value: "1" });
   const root = {
     querySelector: (selector) => (selector === "[data-stage]" ? canvas : null),
     querySelectorAll: (selector) => {
@@ -156,6 +164,11 @@ test("a repeat segment press rests and a switch writes only changed buttons", ()
     // No-op range handler: the merged unwired check fails the mount
     // while the range input in the root has no function handler.
     range: (state) => state,
+    // No-op KPI function matching the root's data-kpi targets: the
+    // merged readout check fails the mount while a present target has
+    // no value. The targets already read "0", so the write guard keeps
+    // them untouched and this test's assertions are unaffected.
+    kpis: () => ({ commits: "0" }),
     render: () => { renders += 1; },
   });
   try {
@@ -194,6 +207,11 @@ test("range sync updates every output and writes only on a change", () => {
     // No-op segment handler: the merged unwired check fails the mount
     // while the segment group in the root has no function handler.
     segment: (state) => state,
+    // No-op KPI function matching the root's data-kpi targets: the
+    // merged readout check fails the mount while a present target has
+    // no value. The targets already read "0", so the write guard keeps
+    // them untouched and this test's assertions are unaffected.
+    kpis: () => ({ commits: "0" }),
     render: () => { renders += 1; },
   });
   try {

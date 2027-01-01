@@ -57,12 +57,21 @@ function harness({ controls = true } = {}) {
   const known = element({ action: "step" });
   const segA = element({ segment: "matrix" });
   const segB = element({ segment: "causal" });
+  // The merged control type check reads tagName and type, so the action
+  // and segment stand-ins carry what a real type="button" button reports.
+  for (const button of [unknown, known, segA, segB]) {
+    button.tagName = "BUTTON";
+    button.type = "button";
+  }
   segA.classes.add("is-active");
   segA.attrs["aria-pressed"] = "true";
   segB.attrs["aria-pressed"] = "false";
   const group = element({ segmentGroup: "lens" });
   group.querySelectorAll = () => [segA, segB];
   const range = element({ range: "radius" });
+  // The merged range bounds check reads the input type, so the stand-in
+  // carries type="range" the way a real range input does.
+  range.type = "range";
   range.min = "0";
   range.max = "2";
   range.value = "1";

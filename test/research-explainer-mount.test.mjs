@@ -54,6 +54,10 @@ function harness() {
     getContext: () => ({ setTransform: () => {}, clearRect: () => {} }),
   };
   const button = element({ action: "step" });
+  // The control-type check reads the tag and type, so the stand-in
+  // answers them the way the shipped page's button does.
+  button.tagName = "BUTTON";
+  button.type = "button";
   const root = {
     querySelector: (selector) => (selector === "[data-stage]" ? canvas : null),
     // The mount reads the stage through querySelectorAll("[data-stage]")

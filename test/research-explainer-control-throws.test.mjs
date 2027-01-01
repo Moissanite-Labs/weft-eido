@@ -31,6 +31,10 @@ function harness() {
   const button = (dataset) => {
     const element = {
       dataset,
+      // The merged control type check reads tagName and type, so the
+      // stand-ins carry what a real type="button" button reports.
+      tagName: "BUTTON",
+      type: "button",
       handlers: {},
       attrs: {},
       classes: new Set(),
@@ -68,6 +72,9 @@ function harness() {
   };
   const input = {
     dataset: { range: "radius" },
+    // The merged range bounds check reads the input type, so the
+    // stand-in carries type="range" the way a real range input does.
+    type: "range",
     min: "0",
     max: "10",
     value: "2",
