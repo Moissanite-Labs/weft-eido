@@ -15,7 +15,7 @@ function element(dataset = {}, options = {}) {
     textContent: options.text ?? "start",
     listeners: {},
     classes: new Set(options.classes ?? []),
-    attrs: {},
+    attrs: { ...(options.attrs ?? {}) },
     style: {
       props: {},
       setProperty(name, value) {
@@ -24,6 +24,9 @@ function element(dataset = {}, options = {}) {
     },
     setAttribute(name, value) {
       el.attrs[name] = value;
+    },
+    getAttribute(name) {
+      return name in el.attrs ? el.attrs[name] : null;
     },
     addEventListener(type, fn) {
       (el.listeners[type] ??= []).push(fn);
@@ -69,19 +72,29 @@ function harness() {
     getContext: () => ({ setTransform: () => {}, clearRect: () => {} }),
   };
   const page = { actions: [], groups: [], ranges: [], outputs: [], kpis: [] };
+  // The root answers every selector the merged mount and the refresh read:
+  // [data-stage] as a list, the control lists, and the interpolated
+  // [data-range-output="name"] / [data-kpi="name"] selectors the sync and
+  // render writes use, matched by dataset name.
   const root = {
-    querySelector: (selector) => {
-      if (selector === "[data-stage]") return stage;
-      const output = page.outputs.find(
-        (el) => selector === `[data-range-output="${el.dataset.rangeOutput}"]`,
-      );
-      if (output) return output;
-      return page.kpis.find((el) => selector === `[data-kpi="${el.dataset.kpi}"]`) ?? null;
-    },
     querySelectorAll: (selector) => {
+      if (selector === "[data-stage]") return [stage];
       if (selector === "[data-action]") return page.actions;
       if (selector === "[data-segment-group]") return page.groups;
-      if (selector === "input[data-range]") return page.ranges;
+      if (selector === "[data-segment]") {
+        return page.groups.flatMap((group) => group.querySelectorAll("button[data-segment]"));
+      }
+      if (selector === "input[data-range]" || selector === "[data-range]") return page.ranges;
+      if (selector === "[data-range-output]") return page.outputs;
+      if (selector === "[data-kpi]") return page.kpis;
+      const outputName = /^\[data-range-output="([^"]*)"\]$/.exec(selector);
+      if (outputName) {
+        return page.outputs.filter((el) => el.dataset.rangeOutput === outputName[1]);
+      }
+      const kpiName = /^\[data-kpi="([^"]*)"\]$/.exec(selector);
+      if (kpiName) {
+        return page.kpis.filter((el) => el.dataset.kpi === kpiName[1]);
+      }
       return [];
     },
   };
@@ -132,10 +145,17 @@ test("refresh wires controls added after mount, once, and new controls feed the 
   const h = harness();
   try {
     const calls = [];
-    const segA = element({ segment: "a" }, { tag: "BUTTON", type: "button", classes: ["is-active"] });
+    const segA = element(
+      { segment: "a" },
+      { tag: "BUTTON", type: "button", classes: ["is-active"], attrs: { "aria-pressed": "true" } },
+    );
     const lens = group("lens", [segA]);
     h.page.groups.push(lens);
     const handle = mountResearchExplainer(h.root, config(calls));
+    // The merged mount feeds the active button and any range through the
+    // config functions before the first render; the calls under test start
+    // after that mount feeding.
+    calls.length = 0;
 
     const action = element({ action: "step" }, { tag: "BUTTON", type: "button" });
     const segB = element({ segment: "b" }, { tag: "BUTTON", type: "button", classes: ["is-active"] });
@@ -188,6 +208,7 @@ test("refresh unwires removed controls and rewires them when they return", () =>
     h.page.actions.push(action);
     h.page.ranges.push(radius);
     const handle = mountResearchExplainer(h.root, config(calls));
+    calls.length = 0;
 
     h.page.actions = [];
     h.page.ranges = [];
@@ -222,6 +243,10 @@ test("refresh rewires a renamed control under its new name", () => {
     h.page.actions.push(action);
     h.page.ranges.push(radius);
     const handle = mountResearchExplainer(h.root, config(calls));
+    // The merged mount feeds the range's starting value into the state;
+    // the refresh under test must leave that entry alone.
+    const radiusAfterMount = handle.getState().radius;
+    calls.length = 0;
 
     action.dataset.action = "reset";
     radius.dataset.range = "novelty";
@@ -231,7 +256,7 @@ test("refresh rewires a renamed control under its new name", () => {
     radius.value = "4";
     radius.fire("input");
     assert.deepEqual(calls, ["range:novelty:3", "action:reset", "range:novelty:4"]);
-    assert.equal(handle.getState().radius, 1);
+    assert.equal(handle.getState().radius, radiusAfterMount);
     assert.equal(handle.getState().novelty, 4);
   } finally {
     h.restore();
@@ -248,6 +273,7 @@ test("refresh syncs an output added later and a code-set value, without feeding 
     );
     h.page.ranges.push(radius);
     const handle = mountResearchExplainer(h.root, config(calls));
+    calls.length = 0;
 
     const output = element({ rangeOutput: "radius" }, { tag: "OUTPUT" });
     const kpi = element({ kpi: "count" });
