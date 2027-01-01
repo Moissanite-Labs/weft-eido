@@ -4,8 +4,53 @@ import { mountResearchExplainer } from "../src/research-explainer.js";
 
 // Element stand-ins for all three controls plus a frame queue, so a test
 // can make each host function async in turn and read back the visuals,
-// the state, the readout, and the pending frames.
-function harness() {
+// the state, the readout, and the pending frames. The root answers the
+// selectors the mount reads — [data-stage] as an array, input[data-range],
+// and any [data-name] or [data-name="value"] selector, interpolated ones
+// included, by matching the stand-ins' dataset keys. A root only exposes
+// the controls its config wires: the mount names every control that has
+// no function handler, so each test reads a root with just the controls
+// its config handles.
+function element(dataset = {}) {
+  const el = {
+    dataset,
+    handlers: {},
+    attrs: {},
+    classes: new Set(),
+    textContent: "",
+    style: {
+      props: {},
+      setProperty(name, value) {
+        el.style.props[name] = value;
+      },
+      getPropertyValue(name) {
+        return el.style.props[name] ?? "";
+      },
+    },
+    classList: {
+      toggle(name, on) {
+        if (on) el.classes.add(name);
+        else el.classes.delete(name);
+      },
+      contains: (name) => el.classes.has(name),
+    },
+    setAttribute(name, value) {
+      el.attrs[name] = value;
+    },
+    getAttribute(name) {
+      return el.attrs[name] ?? null;
+    },
+    addEventListener(type, handler) {
+      el.handlers[type] = handler;
+    },
+    removeEventListener(type, handler) {
+      if (el.handlers[type] === handler) delete el.handlers[type];
+    },
+  };
+  return el;
+}
+
+function harness({ action = false, segments = false, range = false } = {}) {
   const previousWindow = globalThis.window;
   const previousObserver = globalThis.ResizeObserver;
   const frames = new Map();
@@ -27,7 +72,14 @@ function harness() {
     observe() {}
     disconnect() {}
   };
-  const canvas = { clientWidth: 100, clientHeight: 50, width: 0, height: 0, clears: 0 };
+  const canvas = {
+    name: "stage",
+    clientWidth: 100,
+    clientHeight: 50,
+    width: 0,
+    height: 0,
+    clears: 0,
+  };
   canvas.ctx = {
     setTransform() {},
     clearRect() {
@@ -35,68 +87,43 @@ function harness() {
     },
   };
   canvas.getContext = () => canvas.ctx;
-  const button = (dataset) => {
-    const element = {
-      dataset,
-      handlers: {},
-      attrs: {},
-      classes: new Set(),
-      addEventListener(type, handler) {
-        element.handlers[type] = handler;
-      },
-      removeEventListener() {},
-      setAttribute(name, value) {
-        element.attrs[name] = value;
-      },
-    };
-    element.classList = {
-      toggle(name, on) {
-        if (on) element.classes.add(name);
-        else element.classes.delete(name);
-      },
-    };
-    return element;
-  };
-  const action = button({ action: "step" });
-  const segA = button({ segment: "matrix" });
+  const actionEl = element({ action: "step" });
+  const segA = element({ segment: "matrix" });
   segA.classes.add("is-active");
   segA.attrs["aria-pressed"] = "true";
-  const segB = button({ segment: "causal" });
+  const segB = element({ segment: "causal" });
   segB.attrs["aria-pressed"] = "false";
-  const group = {
-    dataset: { segmentGroup: "lens" },
-    querySelectorAll: () => [segA, segB],
-  };
-  const input = {
-    dataset: { range: "radius" },
-    min: "0",
-    max: "10",
-    value: "2",
-    handlers: {},
-    style: {
-      props: {},
-      setProperty(name, value) {
-        input.style.props[name] = value;
-      },
-    },
-    addEventListener(type, handler) {
-      input.handlers[type] = handler;
-    },
-    removeEventListener() {},
-  };
-  const output = { textContent: "start" };
-  const kpi = { textContent: "start" };
+  const group = element({ segmentGroup: "lens" });
+  group.querySelectorAll = () => [segA, segB];
+  const input = element({ range: "radius" });
+  input.min = "0";
+  input.max = "10";
+  input.value = "2";
+  const output = element({ rangeOutput: "radius" });
+  output.textContent = "start";
+  const kpi = element({ kpi: "n" });
+  kpi.textContent = "start";
+  const parts = [
+    canvas,
+    ...(action ? [actionEl] : []),
+    ...(segments ? [group, segA, segB] : []),
+    ...(range ? [input, output] : []),
+    kpi,
+  ];
   const root = {
-    querySelector: (selector) => {
-      if (selector === "[data-stage]") return canvas;
-      if (selector.includes("data-range-output")) return output;
-      if (selector.includes("data-kpi")) return kpi;
-      return null;
-    },
+    querySelector: (selector) => root.querySelectorAll(selector)[0] ?? null,
     querySelectorAll: (selector) => {
-      if (selector === "[data-action]") return [action];
-      if (selector === "[data-segment-group]") return [group];
-      if (selector === "input[data-range]") return [input];
+      if (selector === "[data-stage]") return [canvas];
+      if (selector === "input[data-range]") return range ? [input] : [];
+      const match = selector.match(/^\[data-([a-z-]+)(?:="([^"]*)")?\]$/);
+      if (match) {
+        const key = match[1].replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+        return parts.filter((el) => {
+          const value = el.dataset?.[key];
+          if (value === undefined) return false;
+          return match[2] === undefined || value === match[2];
+        });
+      }
       return [];
     },
   };
@@ -109,11 +136,23 @@ function harness() {
     globalThis.window = previousWindow;
     globalThis.ResizeObserver = previousObserver;
   };
-  return { root, canvas, action, segA, segB, input, output, kpi, frames, flush, restore };
+  return {
+    root,
+    canvas,
+    action: actionEl,
+    segA,
+    segB,
+    input,
+    output,
+    kpi,
+    frames,
+    flush,
+    restore,
+  };
 }
 
 test("an async action fails naming the action and leaves the state where it was", async () => {
-  const { root, canvas, action, kpi, restore } = harness();
+  const { root, canvas, action, kpi, restore } = harness({ action: true });
   const rejections = [];
   const onRejection = (error) => rejections.push(error);
   process.on("unhandledRejection", onRejection);
@@ -152,9 +191,16 @@ test("an async action fails naming the action and leaves the state where it was"
 });
 
 test("async segment and range functions fail and leave the visuals where they were", () => {
-  const { root, canvas, segA, segB, input, output, kpi, restore } = harness();
+  const { root, canvas, segA, segB, input, output, kpi, restore } = harness({
+    segments: true,
+    range: true,
+  });
   try {
-    let fail = true;
+    // The mount feeds the active segment button and the range input through
+    // the host functions before the first render, and a promise from those
+    // calls fails the mount, so the functions start synchronous and turn
+    // async only after the mount, at the calls this test makes.
+    let fail = false;
     const handle = mountResearchExplainer(root, {
       initialState: { lens: "matrix", radius: 2 },
       segment: (state, group, value) =>
@@ -164,6 +210,7 @@ test("async segment and range functions fail and leave the visuals where they we
       render: () => {},
       kpis: (state) => ({ n: state.lens }),
     });
+    fail = true;
     const clears = canvas.clears;
     assert.throws(() => segB.handlers.click(), /segment must not be a promise/);
     assert.equal(segA.classes.has("is-active"), true);
