@@ -5,6 +5,7 @@
 // suite-math.js, where Node checks them.
 
 import { scene } from "./loom.js";
+import { controlValue, controlStep, choiceValue, runSteps, pressable, writer } from "./page-controls.js";
 import {
   TAU, CELL, runCell, displacement, coreDrift,
   E11, E11_RETURN, E11_CORE_DRIFT, e11Return, plasmSide, plasmBytes, compression, compressionLabel, invSqrtP, phenotypeValue,
@@ -19,23 +20,6 @@ const smooth = (u) => { const x = clamp01(u); return x * x * (3 - 2 * x); };
 const lerp = (a, b, u) => a + (b - a) * u;
 const mono = (px) => `${px}px ui-monospace, "SF Mono", Menlo, monospace`;
 const sci = (v) => (Math.abs(v) < 1e-6 ? v.toExponential(1) : v.toFixed(3));
-const pressable = (buttons, onPick) => {
-  for (const b of buttons) b.addEventListener("click", () => {
-    for (const o of buttons) o.setAttribute("aria-pressed", o === b ? "true" : "false");
-    onPick(b);
-  });
-};
-/** Throttle text updates so numbers stay readable and screen readers calm. */
-function writer(el, every = 120) {
-  let last = 0, pending = "";
-  return (text, force = false) => {
-    pending = text;
-    const now = performance.now();
-    if (!el || (!force && now - last < every)) return;
-    last = now;
-    if (el.textContent !== pending) el.textContent = pending;
-  };
-}
 /** Spread label y positions apart by at least `gap`, keeping their order. */
 function spread(items, gap, lo, hi) {
   const s = [...items].sort((a, b) => a.y - b.y);
@@ -67,12 +51,13 @@ function initCell() {
   const rIn = $("#cell-r"), rOut = $("#cell-r-out");
   const N = CELL.N, BUDGET = 200, RATE = 9; // proposals made while the figure draws itself in
   let seed = 1, manual = 0, since = 0;
-  let R = clamp(Number(rIn?.value ?? CELL.R), CELL.R_MIN, CELL.R_MAX);
+  let R = controlValue(rIn?.value, CELL.R_MIN, CELL.R_MAX, CELL.R);
   let walk = runCell(seed, R, 0);
+  let drawnAt = -1; // proposals on the page
   const wanted = (still) => (still ? BUDGET : Math.min(BUDGET, Math.floor(since * RATE))) + manual;
 
   rIn?.addEventListener("input", () => {
-    R = Number(rIn.value);
+    R = controlValue(rIn.value, CELL.R_MIN, CELL.R_MAX, R);
     if (rOut) rOut.textContent = R.toFixed(2);
     walk = runCell(seed, R, walk.history.length); // the same noise, replayed under the new gate
     handle.invalidate();
@@ -107,9 +92,11 @@ function initCell() {
   };
 
   const handle = scene(canvas, {
-    frame(ctx, { dt, w, h, pal, reduced: still }) {
+    frame(ctx, { dt, w, h, pal, reduced: still, dirty }) {
       since += dt;
       const n = wanted(still);
+      if (!dirty && n === drawnAt) return true; // no new proposal yet: what is drawn still stands
+      drawnAt = n;
       while (walk.history.length < n) walk.step(R);
       ctx.clearRect(0, 0, w, h);
       const wide = w >= 620;
@@ -188,7 +175,10 @@ function initCell() {
       ctx.font = mono(10);
       ctx.fillStyle = pal.trough(0.9); ctx.fillText("○ rejected candidate", L + 6, T + 20);
       ctx.fillStyle = pal.crest(1); ctx.fillText("— where W stands", L + 6, T + 34);
-      describe(still);
+      // Every proposal made while it draws itself in is on the page: rest until a press asks for more.
+      const settled = !still && since * RATE >= BUDGET;
+      describe(still || settled);
+      return !settled;
     },
   });
   describe(true);
@@ -206,7 +196,7 @@ function initMorph() {
   const numbers = writer($("#morph-numbers"), 0);
   const dIn = $("#morph-d"), dOut = $("#morph-d-out");
   const ARMS = Object.keys(E11.ARMS);
-  let arm = "morph", D = clamp(Number(dIn?.value ?? E11.D_MAX), E11.D_MIN, E11.D_MAX), since = 0;
+  let arm = "morph", D = controlStep(dIn?.value, E11.D_MIN, E11.D_MAX, E11.D_MAX), since = 0;
   let off = null, offKey = "";
 
   const describe = () => {
@@ -226,9 +216,9 @@ function initMorph() {
       `pattern (illustrative): core rows 0.4·sin(30r + 20c); below, ${arm === "morph" ? "cos(6.28·(r − c) + 1)" : `sin((311r + 293c)·${D})`}`,
     ].join("\n"), true);
   };
-  pressable([...document.querySelectorAll("[data-e11]")], (b) => { arm = b.dataset.e11; since = 0; describe(); handle.invalidate(); });
+  pressable([...document.querySelectorAll("[data-e11]")], (b) => { const pick = choiceValue(b.dataset.e11, ARMS); if (!pick) return false; arm = pick; since = 0; describe(); handle.invalidate(); });
   dIn?.addEventListener("input", () => {
-    D = Number(dIn.value);
+    D = controlStep(dIn.value, E11.D_MIN, E11.D_MAX, D);
     if (dOut) dOut.textContent = `${plasmSide(D)}²`;
     since = 0; describe(); handle.invalidate();
   });
@@ -355,6 +345,7 @@ function initMorph() {
       });
       ctx.font = mono(11);
       for (const e of spread(ends, 13, cT, cB)) { ctx.fillStyle = pal.voice(e.vi, e.sel ? 1 : 0.6); ctx.fillText(E11_SHORT[e.a], cR + 10, e.y); }
+      return frac < 1 || reach < E11.D_MAX;
     },
   });
   describe();
@@ -374,7 +365,7 @@ function initGraft() {
   const sIn = $("#graft-shift"), sOut = $("#graft-shift-out");
   const donor = makeDonor();
   let sibling = 1, g = graft(donor, sibling), arm = "nullgate", since = 0;
-  let shift = clamp(Number(sIn?.value ?? E12.SHIFT_DEFAULT), E12.SHIFT_MIN, E12.SHIFT_MAX);
+  let shift = controlValue(sIn?.value, E12.SHIFT_MIN, E12.SHIFT_MAX, E12.SHIFT_DEFAULT);
 
   const describe = () => {
     const S = shift.toFixed(1);
@@ -402,10 +393,10 @@ function initGraft() {
       `  retention at ${S}×: ${kind === "anchor" ? "a value the original gives" : kind === "interpolated" ? "interpolated by the original page, a − b·(shift − 1)/1.4" : "extrapolated by the original page, past its 2.4× value"}`,
     ].join("\n"), true);
   };
-  pressable([...document.querySelectorAll("[data-e12]")], (b) => { arm = b.dataset.e12; since = 0; describe(); handle.invalidate(); });
+  pressable([...document.querySelectorAll("[data-e12]")], (b) => { const pick = choiceValue(b.dataset.e12, E12_ARMS); if (!pick) return false; arm = pick; since = 0; describe(); handle.invalidate(); });
   $("#graft-perm")?.addEventListener("click", () => { sibling += 1; g = graft(donor, sibling); since = 0; describe(); handle.invalidate(); });
   sIn?.addEventListener("input", () => {
-    shift = Number(sIn.value);
+    shift = controlValue(sIn.value, E12.SHIFT_MIN, E12.SHIFT_MAX, shift);
     if (sOut) sOut.textContent = `${shift.toFixed(1)}×`;
     describe(); handle.invalidate();
   });
@@ -542,6 +533,7 @@ function initGraft() {
         const [lx, ly] = spots.find(([x, y]) => !crosses(x, y)) || spots[0] || [px + 10, py - 12];
         ctx.fillText(label, lx, ly);
       }
+      return grow < 1 || proj < 1 || reach < E12.SHIFT_MAX;
     },
   });
   describe();
@@ -558,7 +550,9 @@ function honourSimQuery() {
   if (el) requestAnimationFrame(() => el.scrollIntoView({ block: "start", behavior: "instant" }));
 }
 
-initCell();
-initMorph();
-initGraft();
-honourSimQuery();
+runSteps([
+  ["cell", initCell],
+  ["morphogenesis", initMorph],
+  ["graft", initGraft],
+  ["sim query", honourSimQuery],
+]);

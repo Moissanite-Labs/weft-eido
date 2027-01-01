@@ -4,6 +4,7 @@
 // loads this one file.
 
 import { scene, drive, somatic, ripple, reduced, onPalette } from "./loom.js";
+import { parseSrt, cueIndexAt, clockText, chordLift } from "./harmonic-cues.js";
 import {
   TAU, SPEED_OF_SOUND, cents, wavelength, gcd, nearestRatio, intervalName,
   partials, dyadRoughness, pairRoughness, minima,
@@ -26,15 +27,27 @@ const pressable = (buttons, onPick) => {
     onPick(b);
   });
 };
-/** Throttle text updates so numbers stay readable and screen readers calm. */
+/**
+ * Throttle text updates so numbers stay readable and screen readers calm.
+ * Takes the text, or a function that builds it, which runs only when due.
+ */
 function writer(el, every = 120) {
-  let last = 0, pending = "";
+  let last = 0, pending = null, timer = 0;
+  const flush = () => {
+    timer = 0;
+    last = performance.now();
+    const next = typeof pending === "function" ? pending() : pending;
+    pending = null;
+    if (el.textContent !== next) el.textContent = next;
+  };
   return (text, force = false) => {
+    if (!el) return;
     pending = text;
     const now = performance.now();
-    if (!el || (!force && now - last < every)) return;
-    last = now;
-    if (el.textContent !== pending) el.textContent = pending;
+    // A throttled call is kept, not dropped: the last value paints when
+    // the window ends, even if no later frame calls again.
+    if (force || now - last >= every) { clearTimeout(timer); flush(); }
+    else if (!timer) timer = setTimeout(flush, every - (now - last));
   };
 }
 
@@ -59,8 +72,7 @@ function chordAudio() {
       if (ctx.state === "suspended") ctx.resume();
       const t = ctx.currentTime;
       // Lift low chords into a range small speakers can carry; ratios are kept.
-      let lift = 1;
-      while (Math.min(...freqs) * lift < 110) lift *= 2;
+      const lift = chordLift(freqs);
       const fs = freqs.map((f) => f * lift);
       if (voices.length === fs.length) {
         voices.forEach((v, i) => v.osc.frequency.setTargetAtTime(fs[i], t, 0.06));
@@ -326,16 +338,18 @@ function initRoughness() {
       ctx.fillStyle = pal.muted; ctx.font = mono(10);
       ctx.fillText("partials of the fixed tone", L, rowA - 14);
       ctx.fillText(`partials × ${alpha.toFixed(3)}`, L, rowB + 22);
-      const D = dyadRoughness(tone, alpha);
-      const near = nearestRatio(alpha, 16);
-      const nm = intervalName(near.p, near.q);
-      const named = found.filter((m) => m.i <= upto).sort((a, b) => a.x - b.x).map((m) => `${m.ratio.p}/${m.ratio.q}`).join("  ");
-      numbers(
-        `D(α) = Σᵢⱼ aᵢaⱼ · (e^(−3.51·s·Δf) − e^(−5.75·s·Δf)),   s = 0.24 / (0.0207·f_low + 18.96)\n` +
+      const settled = sweep >= 1 && stretch === stretchTarget;
+      numbers(() => {
+        const D = dyadRoughness(tone, alpha);
+        const near = nearestRatio(alpha, 16);
+        const nm = intervalName(near.p, near.q);
+        const named = found.filter((m) => m.i <= upto).sort((a, b) => a.x - b.x).map((m) => `${m.ratio.p}/${m.ratio.q}`).join("  ");
+        return `D(α) = Σᵢⱼ aᵢaⱼ · (e^(−3.51·s·Δf) − e^(−5.75·s·Δf)),   s = 0.24 / (0.0207·f_low + 18.96)\n` +
         `partials f_k = 220·k^${stretch.toFixed(3)} Hz, amplitude k^−0.85, k = 1 … 8\n` +
         `α = ${alpha.toFixed(3)} ≈ ${near.p}/${near.q}${nm ? ` (${nm})` : ""}   D = ${D.toFixed(4)}\n` +
-        `wells found so far: ${named || "…"}`,
-      );
+        `wells found so far: ${named || "…"}`;
+      }, settled);
+      return !settled;
     },
   });
 }
@@ -402,7 +416,7 @@ function initKuramoto() {
       ctx.fillText("1", gx - 10, gy + 4); ctx.fillText("0", gx - 10, gy + gh + 3);
       ctx.fillText(`√(1 − K꜀/K) = ${theory.toFixed(2)}`, gx + gw - 132, gy + gh * (1 - theory) - 6);
       const regime = r > 0.75 ? "locked: one voice" : r > 0.3 ? "partly locked: a chord forming" : "drifting: every voice its own";
-      numbers(
+      numbers(() =>
         `dθᵢ/dt = ωᵢ + K·r·sin(ψ − θᵢ)        r·e^(iψ) = (1/N) Σ e^(iθᵢ)\n` +
         `N = ${N}   ωᵢ Lorentzian, half-width γ = ${GAMMA}   K꜀ = 2γ = ${KC.toFixed(2)}\n` +
         `K = ${K.toFixed(2)}   r = ${r.toFixed(3)}   ψ = ${psi.toFixed(2)} rad   large-n prediction ${theory.toFixed(3)}\n` +
@@ -449,7 +463,7 @@ function initTongues() {
     frame(ctx, { w, h, pal, reduced: still }) {
       if (!grid || hue !== pal.hue + (pal.light ? 1000 : 0) || off.width !== Math.max(80, Math.min(420, Math.round(w / 2.2)))) { reset(w, h); hue = pal.hue + (pal.light ? 1000 : 0); }
       // Compute row by row, bottom (K = 0) to top (K = 1), within a frame budget.
-      const t0 = performance.now();
+      const t0 = performance.now(), had = done;
       while (done < rows && (still || performance.now() - t0 < 7)) {
         const j = rows - 1 - done;
         const K = 1 - j / (rows - 1);
@@ -460,7 +474,7 @@ function initTongues() {
         }
         done += 1;
       }
-      off.getContext("2d").putImageData(img, 0, 0);
+      if (done !== had) off.getContext("2d").putImageData(img, 0, 0);
       ctx.clearRect(0, 0, w, h);
       ctx.imageSmoothingEnabled = true;
       ctx.drawImage(off, 0, 0, w, h);
@@ -482,7 +496,9 @@ function initTongues() {
         `θₙ₊₁ = θₙ + Ω − (K / 2π)·sin(2πθₙ)        W = lim (θₙ − θ₀) / n\n` +
         `Ω = ${probe.omega.toFixed(3)}   K = ${probe.K.toFixed(3)}   W = ${W.toFixed(4)}   ${locked ? `locked to ${near.p}/${near.q}` : "quasi-periodic: no ratio holds"}\n` +
         `computed ${done} of ${rows} rows · ${(done * cols).toLocaleString()} winding numbers, ${(done * cols * 180).toLocaleString()} map steps`,
+        done >= rows,
       );
+      return done < rows; // nothing moves once every row is in: rest until the probe does
     },
   });
 }
@@ -551,18 +567,19 @@ function initAutomaton() {
   pressable([...document.querySelectorAll("[data-rule]")], (b) => { rule = Number(b.dataset.rule); seed(); describe(); handle.invalidate(); });
   $("#ca-seed")?.addEventListener("click", (ev) => { seedRandom = !seedRandom; ev.currentTarget.setAttribute("aria-pressed", seedRandom ? "true" : "false"); seed(); describe(); handle.invalidate(); });
   const handle = scene(canvas, {
-    frame(ctx, { dt, w, h, pal, reduced: still }) {
+    frame(ctx, { dt, w, h, pal, reduced: still, dirty }) {
       cell = Math.max(3, Math.round(w / 220));
       const want = Math.floor(w / cell), maxRows = Math.floor(h / cell);
       if (want !== cols) { cols = want; seed(); }
       acc += still ? maxRows : dt * 26;
+      if (!dirty && acc < 1) return; // no new row yet: what is drawn still stands
       while (acc >= 1) { acc -= 1; rows.push(caStep(rows[rows.length - 1], rule)); if (rows.length > maxRows) rows.shift(); }
       ctx.clearRect(0, 0, w, h);
       rows.forEach((row, j) => {
         ctx.fillStyle = pal.voice(j % 3 === 0 ? 1 : 0, 0.35 + 0.6 * (j / rows.length));
         for (let i = 0; i < row.length; i += 1) if (row[i]) ctx.fillRect(i * cell, j * cell, cell - 0.6, cell - 0.6);
       });
-      if (!still && Math.random() < 0.1) describe();
+      if (!still && Math.random() < 0.2) describe();
     },
   });
   describe();
@@ -587,7 +604,7 @@ function initAttractor() {
       const rate = 7 + 26 * (1 - smooth(t / 4));
       const steps = still ? MAX : Math.max(1, Math.round((fdt / 0.016) * rate));
       for (let i = 0; i < steps; i += 1) { s = rk4((q) => halvorsen(q, a), s, dt); trail.push(s); }
-      while (trail.length > MAX) trail.shift();
+      if (trail.length > MAX) trail.splice(0, trail.length - MAX);
       if (!still) spin += fdt * 0.12;
       ctx.clearRect(0, 0, w, h);
       for (let i = Math.max(0, trail.length - steps); i < trail.length; i += 1) pnMean += ((trail[i][0] + trail[i][1] + trail[i][2]) / Math.sqrt(3) - pnMean) * 0.002;
@@ -601,19 +618,19 @@ function initAttractor() {
         return [cx + x * scale, cy + (y * Math.cos(tilt) + (pn - pnMean) * Math.sin(tilt)) * scale];
       };
       ctx.lineWidth = 1.1;
-      let prev = null;
-      for (let i = 0; i < trail.length; i += 3) {
-        const q = proj(trail[i]);
-        if (prev) {
-          const age = i / trail.length;
-          ctx.strokeStyle = pal.voice(Math.floor(age * 3), 0.06 + 0.8 * age * age);
-          ctx.beginPath(); ctx.moveTo(prev[0], prev[1]); ctx.lineTo(q[0], q[1]); ctx.stroke();
-        }
-        prev = q;
+      // Drawn oldest first, in short runs of one shade: a step between runs is under 3% alpha.
+      const RUN = 48;
+      for (let from = 0; from + 3 < trail.length; from += RUN) {
+        const to = Math.min(trail.length - 1, from + RUN);
+        const age = (from + to) / 2 / trail.length;
+        ctx.strokeStyle = pal.voice(Math.floor(age * 3), 0.06 + 0.8 * age * age);
+        ctx.beginPath();
+        for (let i = from; i <= to; i += 3) { const q = proj(trail[i]); if (i === from) ctx.moveTo(q[0], q[1]); else ctx.lineTo(q[0], q[1]); }
+        ctx.stroke();
       }
       const head = proj(s);
       ctx.fillStyle = pal.voice(0, 1); ctx.beginPath(); ctx.arc(head[0], head[1], 3.6, 0, TAU); ctx.fill();
-      numbers(
+      numbers(() =>
         `ẋ = −a·x − 4y − 4z − y²\nẏ = −a·y − 4z − 4x − z²\nż = −a·z − 4x − 4y − x²\n` +
         `a = ${a}   RK4, Δt = ${dt}   x = ${s[0].toFixed(3)}  y = ${s[1].toFixed(3)}  z = ${s[2].toFixed(3)}\n` +
         `viewed down the (1, 1, 1) axis, where the three wings sit 120° apart`,
@@ -688,14 +705,15 @@ function initPlate() {
       ctx.strokeStyle = pal.line; ctx.lineWidth = 1; ctx.strokeRect(px, py, pw, ph);
       ctx.fillStyle = pal.ink;
       for (let p = 0; p < P; p += 1) ctx.fillRect(px + sand[p * 2] * pw - 0.7, py + sand[p * 2 + 1] * ph - 0.7, 1.4, 1.4);
-      if (fOut) fOut.textContent = `${f.toFixed(1)} Hz`;
-      if (tOut) tOut.textContent = tension().toFixed(1);
-      const nearest = [...modes].sort((m1, m2) => Math.abs(m1.f - f) - Math.abs(m2.f - f)).slice(0, 3);
-      numbers(
+      const fText = `${f.toFixed(1)} Hz`, tText = tension().toFixed(1);
+      if (fOut && fOut.textContent !== fText) fOut.textContent = fText;
+      if (tOut && tOut.textContent !== tText) tOut.textContent = tText;
+      const nearest = () => [...modes].sort((m1, m2) => Math.abs(m1.f - f) - Math.abs(m2.f - f)).slice(0, 3);
+      numbers(() =>
         `ω²ₘₙ = (T₀·γ² + D·γ⁴) / (ρh),  γ² = (mπ/Lx)² + (nπ/Ly)²,  T₀ = 50·e^(0.065·T)\n` +
         `steel ${PLATE.Lx} × ${PLATE.Ly} m, h = ${PLATE.h * 1000} mm   simply supported   driven at f = ${f.toFixed(1)} Hz (λ in air ${wavelength(f).toFixed(2)} m)\n` +
         `T = ${tension().toFixed(1)}${coupled ? ` + ${(30 * hand).toFixed(1)} from your hand` : ""} = ${T.toFixed(1)}   T₀ = ${membraneTension(T).toFixed(1)} N/m\n` +
-        `nearest modes: ${nearest.map((m) => `(${m.m},${m.n}) ${m.f.toFixed(1)} Hz`).join("   ")}`,
+        `nearest modes: ${nearest().map((m) => `(${m.m},${m.n}) ${m.f.toFixed(1)} Hz`).join("   ")}`,
       );
     },
   });
@@ -727,8 +745,9 @@ function initProvenance() {
     );
   };
   const handle = scene(canvas, {
-    frame(ctx, { dt, w, h, pal, reduced: still }) {
+    frame(ctx, { dt, w, h, pal, reduced: still, dirty }) {
       acc += still ? EPOCHS : dt * 9;
+      if (!dirty && acc < 1) return true; // no new epoch yet: what is drawn still stands
       while (acc >= 1 && series.length <= EPOCHS) {
         acc -= 1;
         const r = provenanceEpoch(state);
@@ -754,6 +773,7 @@ function initProvenance() {
         ctx.fillStyle = pal.voice(voice, 1);
         ctx.fillText(label, Math.min(R - 60, X(lastP.epoch) + 6), Y(lastP[key]) + (key === "raw" ? 14 : -6));
       }
+      return series.length <= EPOCHS; // the last epoch is in: rest until a restart
     },
   });
   describe();
@@ -767,12 +787,6 @@ function initSoundtrack() {
   const players = [...document.querySelectorAll("[data-player]")];
   if (!players.length) return;
   let actx = null;
-  const parseSrt = (text) => text.replace(/\r/g, "").split(/\n\n+/).map((block) => {
-    const m = block.match(/(\d+):(\d+):(\d+)[,.](\d+)\s+-->\s+(\d+):(\d+):(\d+)[,.](\d+)/);
-    if (!m) return null;
-    const sec = (a, b, c, d) => +a * 3600 + +b * 60 + +c + +d / 1000;
-    return { start: sec(m[1], m[2], m[3], m[4]), end: sec(m[5], m[6], m[7], m[8]) };
-  }).filter(Boolean);
   for (const host of players) {
     const media = host.querySelector("audio");
     const btn = host.querySelector("[data-play]");
@@ -797,9 +811,8 @@ function initSoundtrack() {
         wave = new Uint8Array(analyser.fftSize);
       } catch (e) { analyser = null; }
     };
-    const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
     const paintTime = () => {
-      if (time) time.textContent = `${clock(media.currentTime || 0)} / ${clock(media.duration || 0)}`;
+      if (time) time.textContent = `${clockText(media.currentTime)} / ${clockText(media.duration)}`;
       if (seek && Number.isFinite(media.duration)) seek.value = String((media.currentTime / media.duration) * 1000 || 0);
     };
     btn.addEventListener("click", () => {
@@ -823,9 +836,7 @@ function initSoundtrack() {
     let current = -1;
     media.addEventListener("timeupdate", () => {
       if (!timing.length) return;
-      const tt = media.currentTime;
-      let idx = -1;
-      for (let i = 0; i < timing.length; i += 1) if (tt >= timing[i].start) idx = i;
+      const idx = cueIndexAt(timing, media.currentTime);
       if (idx !== current) {
         cues[current]?.removeAttribute("data-now");
         current = idx;

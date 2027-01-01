@@ -1,8 +1,9 @@
 // The loom's pure rules: the weft field, ripples, and the geometry that
 // decides when a wavefront has revealed a block.
 import { test } from "node:test";
+import fs from "node:fs";
 import assert from "node:assert/strict";
-import { LOOM, clamp, clamp01, lerp, smooth, partialAmps, partialFreq, restAmp, threadDisplacement, rippleAt, rectReach, unfoldProgress, frontOrigin, frontSpeed, palette, voiceHue, threadGap, oklchToRgb, TIDE_HUE, VOICE_OFFSETS } from "../site/assets/loom-core.js";
+import { LOOM, PACE, bandSpan, clamp, clamp01, lerp, smooth, mediumScale, calmWakeDelay, partialAmps, partialFreq, restAmp, threadDisplacement, rippleAt, rectReach, unfoldProgress, frontOrigin, frontSpeed, palette, voiceHue, threadGap, oklchToRgb, TIDE_HUE, VOICE_OFFSETS } from "../site/assets/loom-core.js";
 
 test("threads are pinned at both selvedges", () => {
   const amps = partialAmps(12.3, 0.4);
@@ -156,4 +157,57 @@ test("bad colour inputs fail instead of returning NaN colours", () => {
   assert.equal(p.voice(7), p.voice(0), "voice indices still wrap");
   assert.equal(voiceHue(196, 7), voiceHue(196, 0));
   assert.match(p.phase(5), /^rgb\(/, "a phase past 1 still caps at full strength");
+});
+
+test("bandSpan covers everything a ripple can move, and no thread beyond it", () => {
+  const speed = 900, width = 50;
+  for (const age of [0.05, 0.4, 1.3]) for (const dy of [0, 80, -400, 1300]) {
+    const span = bandSpan(dy, speed * age - width * 3, speed * age + width * 3);
+    for (let x = -1600; x <= 1600; x += 7) {
+      const inside = span && Math.abs(x) >= span.from && Math.abs(x) <= span.to;
+      if (!inside) assert.equal(Math.abs(rippleAt(Math.hypot(x, dy), age, speed, 1, width)) < 1e-9 || Math.abs(Math.hypot(x, dy) - speed * age) > width * 2.99, true);
+    }
+  }
+  assert.equal(bandSpan(500, 100, 300), null);
+});
+
+test("the medium's backing store is bounded, and never coarser than the page", () => {
+  assert.equal(mediumScale(1280, 800, 1), 1);
+  assert.equal(mediumScale(1280, 800, 2), PACE.MEDIUM_SCALE);
+  assert.equal(mediumScale(3840, 2160, 2), 1);
+  const s = mediumScale(2560, 1440, 2);
+  assert.ok(s >= 1 && 2560 * 1440 * s * s <= PACE.MEDIUM_PIXELS * 1.001);
+});
+
+test("the frame cap keeps ordinary displays at full rate and halves fast ones", () => {
+  const drawnPerSecond = (hz) => hz / Math.ceil(PACE.FRAME_MS / (1000 / hz));
+  for (const hz of [60, 75, 90, 100]) assert.equal(drawnPerSecond(hz), hz);
+  assert.equal(drawnPerSecond(120), 60);
+  assert.equal(drawnPerSecond(144), 72);
+  assert.ok(drawnPerSecond(240) <= 90);
+});
+
+test("the calm wake waits for the medium due time, and no longer", () => {
+  assert.equal(calmWakeDelay(1000, 1000), PACE.CALM_MS);
+  assert.equal(calmWakeDelay(1010, 1000), PACE.CALM_MS - 10);
+  assert.equal(calmWakeDelay(1000 + PACE.CALM_MS, 1000), 0);
+  assert.equal(calmWakeDelay(2000, 1000), 0);
+  assert.equal(calmWakeDelay(1000, -Infinity), 0);
+  assert.equal(calmWakeDelay(1000, NaN), 0);
+});
+
+test("the frame loop schedules a calm wake instead of rescheduling unconditionally", () => {
+  const loom = fs.readFileSync(new URL("../site/assets/loom.js", import.meta.url), "utf8");
+  assert.match(loom, /calmTimer = setTimeout\(\(\) => \{ calmTimer = 0; kick\(\); \}, delay\)/);
+  assert.match(loom, /if \(calmTimer\) \{ clearTimeout\(calmTimer\); calmTimer = 0; \}/);
+  assert.match(loom, /if \(!red\) scheduleNext\(nowMs\);/);
+  assert.doesNotMatch(loom, /if \(!red && !document\.hidden\) raf = requestAnimationFrame\(frame\);/);
+});
+
+test("a palette's cached shades are the colours asked for", () => {
+  const p = palette(TIDE_HUE, false), [r, g, b] = p.voiceRgb(0);
+  assert.equal(p.crest(1), `rgb(${r} ${g} ${b})`);
+  for (const a of [0, 0.3, 0.1234, 0.3]) assert.equal(p.crest(a), `rgb(${r} ${g} ${b} / ${a.toFixed(3)})`);
+  assert.equal(p.voice(-7, 0.5), p.voice(0, 0.5), "voices wrap");
+  assert.equal(p.phase(-1, 0.5), p.trough(0.5));
 });

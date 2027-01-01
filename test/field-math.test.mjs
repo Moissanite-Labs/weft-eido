@@ -1,7 +1,7 @@
 // The landing map: settling, the interference field, and its contours.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { settle, sources, fieldAt, prepareGrid, sampleGrid, isolines, nearestSource, beatPeriod, FAMILIES, REACH } from "../site/assets/field-math.js";
+import { settle, sources, fieldAt, prepareGrid, sampleGrid, isolines, contours, nearestSource, beatPeriod, FAMILIES, REACH } from "../site/assets/field-math.js";
 
 const PLACES = [
   ["style", 9, "modules", "main"], ["reading", 9, "modules", "main"], ["field", 7, "rebuild", "blocked"], ["explainer", 6, "research", "main"],
@@ -89,4 +89,46 @@ test("a press lands on the nearest source within reach", () => {
   assert.equal(nearestSource(pos, [20, 20], 14, 12), 0);
   assert.equal(nearestSource(pos, [20, 20], 96, 8), 1);
   assert.equal(nearestSource(pos, [20, 20], 55, 60), -1);
+});
+
+test("every shortcut in the sampler gives the point formula: boost, jitter, arrived fronts, a reused grid", () => {
+  const opts = { width: 400, height: 300 }, cell = 10, cols = 40, rows = 30, d0 = 30, t = 2.345;
+  const { pos } = settle(PLACES, opts);
+  const src = sources(PLACES, pos, opts);
+  const grid = prepareGrid(src, cols, rows, cell, { d0 });
+  const near = (out, srcs, more = {}) => {
+    for (const [i, j] of [[0, 0], [23, 17], [39, 29], [8, 21]]) {
+      assert.ok(Math.abs(out[j * cols + i] - fieldAt((i + 0.5) * cell, (j + 0.5) * cell, t, srcs, { d0, ...more })) < 1e-4);
+    }
+  };
+  const buf = () => new Float32Array(cols * rows);
+  near(sampleGrid(grid, src, t, buf()), src);
+  near(sampleGrid(grid, src, t, buf(), { boost: 3 }), src, { boost: 3 });
+  near(sampleGrid(grid, src, t, buf(), { arrive: () => 1e4 }), src);
+  const jitter = (s) => 0.3 * s;
+  near(sampleGrid(grid, src, t, buf(), { jitter }), src.map((q, s) => ({ ...q, phase: q.phase + jitter(s) })));
+  const moved = src.map((q) => ({ ...q, x: q.x + 13, y: q.y - 7 }));
+  const again = prepareGrid(moved, cols, rows, cell, { d0, reuse: grid });
+  assert.equal(again.re[0], grid.re[0], "refilled in place");
+  near(sampleGrid(again, moved, t, buf()), moved);
+});
+
+test("contours are the isolines, joined: the same segments in far fewer lines", () => {
+  const cols = 60, rows = 40;
+  const v = Float32Array.from({ length: cols * rows }, (_, q) => Math.sin((q % cols) * 0.31) * Math.cos(Math.floor(q / cols) * 0.27) + 0.3 * Math.sin(q % cols * 0.11 + Math.floor(q / cols) * 0.4));
+  const key = (a, b, c, d) => { const p = `${a.toFixed(4)},${b.toFixed(4)}`, q = `${c.toFixed(4)},${d.toFixed(4)}`; return p < q ? `${p} ${q}` : `${q} ${p}`; };
+  for (const [level, alive] of [[0, 0], [0.3, 0], [0, 0.2]]) {
+    const seg = isolines(v, cols, rows, level, alive), want = [], got = [];
+    for (let q = 0; q < seg.length; q += 4) want.push(key(seg[q], seg[q + 1], seg[q + 2], seg[q + 3]));
+    const lines = contours(v, cols, rows, level, alive);
+    for (const l of lines) for (let q = 2; q < l.length; q += 2) got.push(key(l[q - 2], l[q - 1], l[q], l[q + 1]));
+    assert.ok(want.length > 50);
+    assert.deepEqual(got.sort(), want.sort());
+    // Skipping still water cuts lines where the field goes quiet, so there they are shorter.
+    assert.ok(lines.length < want.length / (alive ? 2 : 5), `${lines.length} lines for ${want.length} segments`);
+  }
+  const bump = Float32Array.from({ length: 49 }, (_, q) => 2 - Math.hypot((q % 7) - 3, Math.floor(q / 7) - 3));
+  const [ring, ...rest] = contours(bump, 7, 7, 0);
+  assert.equal(rest.length, 0);
+  assert.deepEqual(ring.slice(0, 2), ring.slice(-2), "a closed contour ends where it began");
 });
