@@ -124,3 +124,12 @@ test("the projection write goes through the guarded root writer", () => {
   assert.match(js, /setVar\("--ar-w", ar, 3\);/, "the projection keeps three places and writes only on change");
   assert.equal((js.match(/style\.setProperty\(/g) || []).length, 1, "the guarded writer holds the only root variable write");
 });
+
+test("the archive entry scopes the title claim to short titles", () => {
+  const loom = fs.readFileSync(path.join(siteDir, "assets", "loom.js"), "utf8");
+  assert.match(loom, /text\.length > 34/, "genesis title limit stays where the claim was checked");
+  assert.match(js, /A short page title is first assembled from its bits\./,
+    "archive entry must scope the claim to short titles");
+  assert.doesNotMatch(js, /Every title on this site/,
+    "long titles never run genesis, so the entry must not claim every title");
+});
