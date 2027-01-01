@@ -848,8 +848,13 @@ let scrubbing = false, paintedClock = "", paintedWords = "";
       if (media.paused) media.play(); else media.pause();
       const r = btn.getBoundingClientRect(); ripple(r.left + r.width / 2, r.top + r.height / 2, 1);
     });
-    media.addEventListener("play", () => { btn.textContent = "Pause"; btn.setAttribute("aria-pressed", "true"); });
-    const paintStopped = () => { btn.textContent = "Play"; btn.setAttribute("aria-pressed", "false"); drive(null); paintTime(); };
+    // The name carries the track ("Play The Paracausal Loom"), so the
+    // two players tell apart by name. Swap only the leading word,
+    // keeping the visible word first for voice control (#105).
+    const track = (btn.getAttribute("aria-label") || "").replace(/^Play /, "");
+    const nameBtn = (word) => { if (track) btn.setAttribute("aria-label", `${word} ${track}`); };
+    media.addEventListener("play", () => { btn.textContent = "Pause"; btn.setAttribute("aria-pressed", "true"); nameBtn("Pause"); });
+    const paintStopped = () => { btn.textContent = "Play"; btn.setAttribute("aria-pressed", "false"); nameBtn("Play"); drive(null); paintTime(); };
     media.addEventListener("pause", paintStopped);
     media.addEventListener("ended", paintStopped);
     media.addEventListener("timeupdate", paintTime);

@@ -14,7 +14,7 @@ test("a finished track paints the stopped state", () => {
     "pause paints the stopped state");
   assert.match(js, /media\.addEventListener\("ended", paintStopped\);/,
     "the end of a track paints the same stopped state");
-  assert.match(js, /const paintStopped = \(\) => \{ btn\.textContent = "Play"; btn\.setAttribute\("aria-pressed", "false"\); drive\(null\); paintTime\(\); \};/,
+  assert.match(js, /const paintStopped = \(\) => \{ btn\.textContent = "Play"; btn\.setAttribute\("aria-pressed", "false"\); nameBtn\("Play"\); drive\(null\); paintTime\(\); \};/,
     "the stop paint resets the label, the pressed state, and the drive");
 });
 

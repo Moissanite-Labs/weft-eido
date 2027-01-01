@@ -374,7 +374,7 @@ test("a labelled control answers to the word it shows", () => {
       }
     }
   }
-  assert.equal(labelled, 34, "17 theme buttons and 17 home links carry a label");
+  assert.equal(labelled, 36, "17 theme buttons, 17 home links, and 2 player buttons carry a label");
   const js = fs.readFileSync(path.join(siteDir, "assets", "loom.js"), "utf8");
   assert.match(js, /const shown = pref === "system" \? "auto" : pref;/, "loom names the shown word");
   assert.match(js, /btn\.textContent = shown;/, "the button shows that word");
@@ -400,4 +400,26 @@ test("the skip link lands focus on main", () => {
   assert.equal(skips, 17, "all 17 pages carry the skip link and its target");
   const css = fs.readFileSync(path.join(siteDir, "assets", "site.css"), "utf8");
   assert.match(css, /main#main:focus \{ outline: none; \}/, "the landing container draws no outline");
+});
+
+test("each soundtrack player names its track", () => {
+  // The page carries two players: a 2:58 song that loops and a
+  // 5 second kernel render. Both buttons read "Play", so by name
+  // alone the two were one control heard twice. The seek sliders
+  // already tell them apart ("Position in the song", "Position in
+  // the kernel render"). Each button name now starts with the
+  // visible word and carries its track, the script swaps the
+  // leading word on play and pause, and each audio element is
+  // labelled for the native controls a reader gets without script.
+  const html = fs.readFileSync(path.join(siteDir, "causal-harmonic", "soundtrack.html"), "utf8");
+  const buttons = [...html.matchAll(/<button[^>]*data-play[^>]*aria-label="([^"]*)"[^>]*>([^<]*)<\/button>/g)];
+  assert.equal(buttons.length, 2, "both play buttons carry a name");
+  assert.deepEqual(buttons.map((m) => m[1]), ["Play The Paracausal Loom", "Play the kernel render"]);
+  for (const m of buttons) assert.ok(m[1].startsWith(m[2]), `name "${m[1]}" starts with shown text "${m[2]}"`);
+  const audios = [...html.matchAll(/<audio[^>]*aria-label="([^"]*)"/g)].map((m) => m[1]);
+  assert.deepEqual(audios, ["The Paracausal Loom, recorded audio", "Kernel render, recorded audio"]);
+  const js = fs.readFileSync(path.join(siteDir, "assets", "harmonic.js"), "utf8");
+  assert.match(js, /const track = \(btn\.getAttribute\("aria-label"\) \|\| ""\)\.replace\(\/\^Play \/, ""\);/, "the track comes from the markup name");
+  assert.match(js, /nameBtn\("Pause"\); \}\);/, "playing renames the button");
+  assert.match(js, /nameBtn\("Play"\); drive\(null\); paintTime\(\); \};/, "pausing renames it back");
 });
