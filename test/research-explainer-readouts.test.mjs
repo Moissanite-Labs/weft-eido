@@ -82,6 +82,8 @@ test("unmatched readouts throw together at mount and register nothing", () => {
   const target = element({ kpi: "accepted" });
   const output = element({ rangeOutput: "radius" });
   const button = element({ action: "step" });
+  button.tagName = "BUTTON";
+  button.type = "button";
   const h = harness({ targets: [target], outputs: [output], actions: [button] });
   try {
     let renders = 0;

@@ -73,6 +73,12 @@ function mount(config) {
   segments[0].attrs["aria-pressed"] = "true";
   segments[1].attrs["aria-pressed"] = "false";
   segments[2].attrs["aria-pressed"] = "false";
+  // The merged control type check reads tagName and type, so the segment
+  // stand-ins carry what a real type="button" button reports.
+  for (const segment of segments) {
+    segment.tagName = "BUTTON";
+    segment.type = "button";
+  }
   const group = { dataset: { segmentGroup: "lens" }, querySelectorAll: () => segments };
   const outputs = [element({ rangeOutput: "radius" }), element({ rangeOutput: "radius" })];
   const range = element({ range: "radius" });

@@ -400,6 +400,43 @@ export function mountResearchExplainer(root, config) {
   if (rangeGaps.length > 0) {
     throw new Error(`research explainer range inputs do not fit the wiring: ${rangeGaps.join(", ")}`);
   }
+  const actionButtons = [...root.querySelectorAll("[data-action]")];
+  // A button with no type attribute is a submit button, and no click
+  // handler stopped the default. Inside a form, the first click submitted
+  // and reloaded the page. A reset segment button moved the sliders with
+  // no input event, so state and outputs kept the old values. A data-action
+  // on a link followed its href, and on a div it mounted as a mouse-only
+  // control. Check the controls before registering anything: every action
+  // element must be a button or input with type="button", and every segment
+  // button must carry type="button". One error names every gap.
+  const controlGaps = [];
+  const describeControl = (el) => {
+    const tag = String(el.tagName ?? "").toLowerCase() || "element";
+    const article = /^[aeiou]/.test(tag) ? "an" : "a";
+    return el.type ? `${article} ${tag} type="${el.type}"` : `${article} ${tag}`;
+  };
+  for (const button of actionButtons) {
+    const tag = String(button.tagName ?? "").toUpperCase();
+    if (!((tag === "BUTTON" || tag === "INPUT") && button.type === "button")) {
+      controlGaps.push(
+        `action "${button.dataset.action}" is ${describeControl(button)}, needs type="button"`,
+      );
+    }
+  }
+  for (const { name, buttons } of segmentGroups) {
+    for (const button of buttons) {
+      if (button.type !== "button") {
+        controlGaps.push(
+          `segment "${name}/${button.dataset.segment}" is ${describeControl(button)}, needs type="button"`,
+        );
+      }
+    }
+  }
+  if (controlGaps.length > 0) {
+    throw new Error(
+      `research explainer controls do not fit the wiring: ${controlGaps.join(", ")}`,
+    );
+  }
   let state = config.initialState;
   // The controls on the page are the starting values a reader sees. Feed
   // them through the same functions a press or a move uses, before any
@@ -549,7 +586,6 @@ export function mountResearchExplainer(root, config) {
     render();
   };
 
-  const actionButtons = [...root.querySelectorAll("[data-action]")];
 
   // A control with no handler looks live and does nothing, or moves its
   // own visuals while the state stays put. Name every gap at mount,
@@ -608,7 +644,10 @@ export function mountResearchExplainer(root, config) {
 
     for (const button of actionButtons) {
       const action = config.actions[button.dataset.action];
-      const onClick = () => {
+      const onClick = (event) => {
+        // The default is stopped even when the type changed after mount,
+        // so a control turned into a submit button still cannot submit.
+        event?.preventDefault();
         state = action(state, root) ?? state;
         render();
       };
@@ -618,7 +657,11 @@ export function mountResearchExplainer(root, config) {
 
     for (const { group, name, buttons } of segmentGroups) {
       for (const button of buttons) {
-        const onClick = () => {
+        const onClick = (event) => {
+          // The default is stopped before the rest, so a repeat press on
+          // the active button and a type changed after mount still cannot
+          // submit or reset.
+          event?.preventDefault();
           if (button.classList.contains("is-active") && button.getAttribute("aria-pressed") === "true") return;
           state = config.segment?.(state, name, button.dataset.segment, root) ?? state;
           for (const sibling of group.querySelectorAll("button[data-segment]")) {
@@ -633,6 +676,7 @@ export function mountResearchExplainer(root, config) {
         disposers.push(() => button.removeEventListener("click", onClick));
       }
     }
+
 
     for (const input of rangeInputs) {
       const name = input.dataset.range;

@@ -57,6 +57,12 @@ function harness({ controls = true } = {}) {
   const known = element({ action: "step" });
   const segA = element({ segment: "matrix" });
   const segB = element({ segment: "causal" });
+  // The merged control type check reads tagName and type, so the action
+  // and segment stand-ins carry what a real type="button" button reports.
+  for (const button of [unknown, known, segA, segB]) {
+    button.tagName = "BUTTON";
+    button.type = "button";
+  }
   segA.classes.add("is-active");
   segA.attrs["aria-pressed"] = "true";
   segB.attrs["aria-pressed"] = "false";
