@@ -354,6 +354,18 @@ function isPlainObject(value) {
   return prototype === Object.prototype || prototype === null;
 }
 
+// The actions map is read through the prototype chain, so a host may build
+// it on a prototype of its own. What is rejected is a built-in instance or
+// a non-object: every level of the chain below Object.prototype must read
+// as a plain host object, which a Map, an array, or a string never does.
+function isActionsMap(value) {
+  if (value === null || typeof value !== "object") return false;
+  for (let level = value; level && level !== Object.prototype; level = Object.getPrototypeOf(level)) {
+    if (Object.prototype.toString.call(level) !== "[object Object]") return false;
+  }
+  return true;
+}
+
 function shapeName(value) {
   if (value === null) return "null";
   if (Array.isArray(value)) return "an array";
@@ -374,14 +386,21 @@ function checkExplainerConfig(config) {
       `research explainer config must be a plain object, got ${shapeName(config)}`,
     );
   }
-  for (const key of ["actions", "canvasOptions"]) {
-    const value = config[key];
-    if (value !== null && value !== undefined && !isPlainObject(value)) {
-      gaps.push(`${key} must be a plain object, got ${shapeName(value)}`);
-    }
+  // Actions are looked up through the prototype chain (see lookupAction),
+  // so a host may build the map on a prototype of its own and an inherited
+  // action still runs. What this check rejects is what is not a host object
+  // at all: a Map, an array, a string. A chain of plain host objects below
+  // Object.prototype is accepted; a built-in instance is not.
+  const actions = config.actions;
+  if (actions !== null && actions !== undefined && !isActionsMap(actions)) {
+    gaps.push(`actions must be a plain object, got ${shapeName(actions)}`);
   }
-  if (isPlainObject(config.actions)) {
-    for (const [name, action] of Object.entries(config.actions)) {
+  const canvasOptions = config.canvasOptions;
+  if (canvasOptions !== null && canvasOptions !== undefined && !isPlainObject(canvasOptions)) {
+    gaps.push(`canvasOptions must be a plain object, got ${shapeName(canvasOptions)}`);
+  }
+  if (actions !== null && actions !== undefined && isActionsMap(actions)) {
+    for (const [name, action] of Object.entries(actions)) {
       if (typeof action !== "function") {
         gaps.push(`actions.${name} must be a function, got ${shapeName(action)}`);
       }
@@ -444,6 +463,19 @@ function checkExplainerConfigKeys(config) {
         `known canvasOptions keys: maxPixelRatio)`,
     );
   }
+}
+
+// An action name comes from page markup. A plain lookup follows the
+// prototype chain, so a button named "toString" or "constructor" wires
+// a built-in member the host never defined, and the click runs it with
+// the host state. The lookup walks the host chain and stops before
+// Object.prototype. A name found only there counts as missing. An
+// action the host defines, own or inherited, still runs.
+function lookupAction(actions, name) {
+  for (let level = actions; level && level !== Object.prototype; level = Object.getPrototypeOf(level)) {
+    if (Object.hasOwn(level, name)) return level[name];
+  }
+  return undefined;
 }
 
 /** Mount actions, segmented buttons and live values inside `root`. */
@@ -859,7 +891,9 @@ export function mountResearchExplainer(root, config) {
     };
 
     for (const button of root.querySelectorAll("[data-action]")) {
-      const action = config.actions?.[button.dataset.action];
+      // The lookup stops before Object.prototype, so a name found only
+      // there wires nothing, the same as any other undefined name.
+      const action = lookupAction(config.actions, button.dataset.action);
       if (typeof action !== "function") continue;
       if (!claim(button, `action:${button.dataset.action}`)) continue;
       const onClick = (event) => {
@@ -1001,11 +1035,13 @@ export function mountResearchExplainer(root, config) {
   // A control with no handler looks live and does nothing, or moves its
   // own visuals while the state stays put. Name every gap at mount,
   // before anything is registered. A root with no controls of a kind
-  // needs no handler for that kind.
+  // needs no handler for that kind. The action lookup stops before
+  // Object.prototype, so a name found only there counts as missing,
+  // the same as any other undefined name.
   const unwired = [];
   for (const button of actionButtons) {
     const name = button.dataset.action;
-    if (typeof config.actions?.[name] !== "function" && !unwired.includes(`action "${name}"`)) {
+    if (typeof lookupAction(config.actions, name) !== "function" && !unwired.includes(`action "${name}"`)) {
       unwired.push(`action "${name}"`);
     }
   }
