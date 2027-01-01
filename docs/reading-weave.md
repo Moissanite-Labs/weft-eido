@@ -14,7 +14,7 @@ Reading lowers it. The score drives a few visible effects:
 
 - Words bob, fade and blur as waves pass through the text.
 - Links drift, and slide away from a cursor that is in a hurry.
-- Each passage that was actually read gets a thin gold thread beside it.
+- Each passage that was actually read gets a thin thread in the crest colour beside it.
 
 A small panel shows the score, explains the rule, and has an off switch.
 
@@ -78,13 +78,13 @@ Scroll speed and cursor signals fade on their own within a fraction of a second 
 | Score | What the reader sees |
 |---|---|
 | 0 to 0.08 | Nothing. |
-| above 0.08 | Waves start to be seeded across the visible page, a few a second at most. |
+| above 0.08 | Waves start to be seeded across the visible page, at 0.1 + 1.6 times the score per second. That is 1.7 a second at a score of 1. |
 | above 0.12 | Words are split into spans (once) and begin to bob. Up to 7 px at a score of 1. |
 | above 0.22 | A page-wide churn is mixed into the waves. |
 | above 0.25 | A hurried cursor leaves wakes. |
-| 0.3 to 0.6 | Panel says "Skimming detected." Above 0.6: "Rushing. The page is pushing back." |
+| above 0.3 to 0.6 | Panel says "Skimming detected." Above 0.6: "Rushing. The page is pushing back." At 0.3 exactly it still says "Calm." or "Reading steadily." |
 | above 0.35 | The wave rings start to show faintly on a canvas overlay. |
-| above 0.4 | Words fade in the troughs of a wave, down to 60% opacity at the top. The warning button appears (it stays until the score falls below 0.25). Words tilt from 0.45, up to 5 degrees. |
+| above 0.4 | Words fade in the troughs of a wave, down to 40% opacity at the top. The warning button appears (it stays until the score falls to 0.25). Words tilt from 0.45, up to 5 degrees. |
 | above 0.5 | Links drift with the waves, up to 14 px. |
 | above 0.65 | Text blurs, up to 1.4 px. |
 | above 0.75 | Links also flee a hurried cursor, up to 26 px more. |
@@ -101,7 +101,7 @@ These are fixed. They do not depend on options.
 - **Displacement is capped.** The wave field is clamped to ±1 however many waves overlap. A word moves at most 7 px and
   tilts at most 5 degrees. A link moves at most 40 px from rest.
 - **A still cursor settles a link.** After about a second without movement, drift fades to 15% and flight stops.
-- **Reduced motion.** Under `prefers-reduced-motion: reduce` nothing moves. The score and the gold threads still work.
+- **Reduced motion.** Under `prefers-reduced-motion: reduce` nothing moves. The score and the read threads still work.
 - **An off switch that persists.** The × on the panel stops all effects at once and resets the score. The choice is
   stored under `<storage>-off`. The panel can also be minimised to a small button, stored under `<storage>-min`.
 - **Print.** The panel, the overlay and every effect are hidden when printing.
@@ -131,7 +131,7 @@ Defaults reproduce w3ft.org, apart from the three selectors, which are generic.
 | `wordsPerSecond` | `10` | Reading speed that sets how long a block needs. |
 | `params` | `true` | Honour the review parameters below. |
 | `pin` | `null` | A number in [0, 1] holds the score there, for demos and review. `null` measures the reader. |
-| `onChange(score)` | none | Called when the score has changed by more than 0.004. |
+| `onChange(score)` | none | Called on the first step, then when the score has changed by more than 0.004 since the last call. |
 
 ### Handle
 
@@ -139,7 +139,7 @@ Defaults reproduce w3ft.org, apart from the three selectors, which are generic.
 |---|---|
 | `blocks` | The tracked block elements. |
 | `stats` | Live `{ skippedWords, readWords, jumps, flips }`. |
-| `calm(to = 0)` | Lower the score to at most `to`. It never raises it. Use it when the reader undoes what the score caused. |
+| `calm(to = 0)` | Lower the score to at most `to`. It never raises it. It does nothing while the score is pinned. Use it when the reader undoes what the score caused. |
 | `recount(el)` | Re-count a block's words after you changed its text, so the time it needs stays fair. |
 | `pin(value)` | Hold the score at a value in [0, 1], or pass `null` to measure the reader again. |
 | `restless` | The current score (a getter). |
@@ -173,19 +173,20 @@ const reading = setupReadingWeave({ motion: false, panel: false, storage: false 
 
 ## Theme it
 
-Set these custom properties on `:root`, or any ancestor of the page. Dark values apply with
+The defaults are Eido's tide palette (ink on warm paper, sea-glass crest, coral trough; dark: pale ink on deep ink-navy). Set these custom properties on `:root`, or any ancestor of the page. Dark values apply with
 `prefers-color-scheme: dark`, or when `<html data-theme="dark">` is set. `data-theme="light"` forces light.
 
 | Property | Light default | Used for |
 |---|---|---|
-| `--eido-ink` | `#1d1b16` | Titles and values in the panel, tooltip background |
-| `--eido-muted` | `#6b665a` | Panel body text, labels, icons |
-| `--eido-paper` | `#fbf9f4` | Panel and pop-up background (at 94% opacity) |
-| `--eido-line` | `#d9d4c6` | Panel borders |
-| `--eido-accent` | `#b8923a` | The gold thread, meter, warning button, wave rings |
-| `--eido-strike` | `#c0553d` | The hot end of the meter, the × when pointed at |
+| `--eido-ink` | `#102135` | Titles and values in the panel, tooltip background |
+| `--eido-muted` | `#586474` | Panel body text, labels, icons |
+| `--eido-paper` | `#faf5eb` | Panel and pop-up glass (at 72% opacity, blurred) |
+| `--eido-line` | `#d5d3ce` | The panel's hairline edge |
+| `--eido-accent` | `#007f80` | The read thread, the panel title, the calm end of the wave meter, the warning button, wave rings |
+| `--eido-strike` | `#c0544d` | The restless end of the meter, the × when pointed at |
 | `--eido-font-ui` | system sans | Panel text |
-| `--eido-radius` | `10px` | Panel corners |
+| `--eido-font-mono` | system monospace | The panel title and its numbers |
+| `--eido-radius` | `0.9rem` | Panel corners |
 
 ## Class hooks
 

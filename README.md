@@ -18,8 +18,15 @@ tests and guides, so anyone can use them on their own site. Weft's telemetry fie
 loom renderer) is built on these modules and lives in
 [Moissanite-Labs/weft](https://github.com/Moissanite-Labs/weft/tree/main/weft/runtime/aywa).
 
-**See it working:** the [Eido site](https://moissanite-labs.github.io/weft-eido/) runs every module on itself. Each
-component has an isolated demo, its options, and its source with a copy button.
+**See it working:** the [Eido site](https://moissanite-labs.github.io/weft-eido/) runs every module on itself, and draws
+itself while you watch. One runtime, [`site/assets/loom.js`](site/assets/loom.js), is shared by every page: a weft of
+threads behind the text that moves as a printed sum of harmonics (crest-coloured where a thread rides up, trough-coloured
+where it dips), blocks that unfold exactly where a wavefront reaches them, titles first assembled from the 5×7 glyph
+bits, and one animation frame for every live figure. Colour is one palette in OKLCH, turned by a single hue that the
+style point on the home page sets. The home page's map treats every line of work as a wave source: related work shares
+a frequency, so the fringes between it stand still. Each component has a live demo, its options, and its source with a
+copy button. The harmonic and research pages compute their mathematics live in the browser rather than framing the
+uploaded files, which stay untouched under [`examples/`](examples/).
 
 ## Modules
 
@@ -110,6 +117,17 @@ To work on the site, serve the repository root and open <http://localhost:8000/s
 ```bash
 python3 -m http.server 8000
 ```
+
+The site has no boxes to fill in. A page is a `<main id="main">` of headings, paragraphs and `<canvas>` figures on
+the shared shell (thread nav, coda, `theme.js`, `loom.js`). A figure registers with `scene(canvas, { frame })` from
+`loom.js` and draws its settled state when motion is reduced. Return `false` from `frame()` once the next frame would
+look the same, and the figure rests until `invalidate()`; set `calm: true` for one that moves slowly enough for half
+rate. The pure parts, `loom-core.js` and `harmonic-math.js`,
+are tested in Node like the modules.
+
+Each page carries a hand written `modulepreload` list, 78 links across 17 pages, so the runtime is fetched
+early. Scripts named by a `src` tag stay out of the list, because the browser finds them in the markup. Modules
+an inline script imports go in, with everything behind them. A site test pins each list to that rule.
 
 Pushes to `main` publish the site with GitHub Pages ([`.github/workflows/pages.yml`](.github/workflows/pages.yml)).
 

@@ -1,0 +1,71 @@
+/* The home page. No breakpoints. Lengths are relative units, and the
+   gaps and link padding derive from --density. ecosystem.js sets
+   --rounding, --density, --contrast, --rest and --tension in [0, 1]
+   and --ar-w from the viewport projection. Of those, this file reads
+   --density and --ar-w. --eco-hue is defined in site.css and set by
+   theme.js and loom.js. */
+
+:root {
+  --rounding: 0.6;
+  --density: 0.4;
+  --contrast: 0.08;
+  --rest: 0;
+  --tension: 0;
+  --ar-w: 1.6;
+  --gap: calc(0.6rem + var(--density) * 1.6rem);
+}
+
+.genesis { min-block-size: min(72vh, 46rem); justify-content: center; gap: calc(var(--gap) * 0.8); }
+.genesis h1 { font-size: clamp(5rem, 2.5rem + 14vw, 13rem); letter-spacing: -0.045em; line-height: 0.88; color: var(--accent-strong); }
+.genesis .lede { font-size: clamp(1.25rem, 1rem + 1.4vw, 2rem); max-inline-size: 30ch; color: var(--ink); }
+.genesis .numbers { max-inline-size: 100%; overflow-x: auto; white-space: pre; padding-block: 0.4rem; }
+.genesis .quiet { max-inline-size: 52ch; }
+
+#eco-field {
+  inline-size: 100%;
+  aspect-ratio: var(--ar-w) / 1;
+  max-block-size: 82vh;
+  touch-action: manipulation;
+}
+
+.eco-places {
+  list-style: none;
+  padding-inline-start: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: 0 calc(var(--gap) * 1.2);
+}
+.eco-places li { margin: 0; max-inline-size: none; }
+.eco-places a {
+  display: block;
+  text-decoration: none;
+  color: var(--ink-2);
+  padding-block: calc(0.45rem + var(--density) * 0.5rem);
+  box-shadow: inset 0 calc(-1 * var(--hair)) var(--line);
+  transition: box-shadow 0.2s ease, color 0.2s ease;
+}
+.eco-places a:hover, .eco-places a:focus-visible, .eco-places a[data-active] { color: var(--ink); box-shadow: inset 0 calc(-0.125rem) var(--accent); }
+.eco-places strong { display: block; font-size: 1rem; }
+.eco-places small { color: var(--muted); font-size: 0.8rem; }
+html.reduced-motion .eco-places a { transition: none; }
+
+.eco-console {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: calc(var(--gap) * 1.5);
+  align-items: center;
+}
+.eco-console-text { display: flex; flex-direction: column; gap: 0.8rem; }
+.eco-console .simplex-pad { inline-size: min(46vmin, 100%); }
+
+.eco-table { display: block; overflow-x: auto; font-size: 0.92rem; }
+.eco-table td, .eco-table th { padding-block: calc(0.45rem + var(--density) * 0.35rem); }
+.eco-badge {
+  display: inline-block; font-size: 0.74rem; font-weight: 700; white-space: nowrap;
+  padding-block: 0.06em; padding-inline: 0.6em; border-radius: 99rem;
+  box-shadow: inset 0 0 0 var(--hair) var(--line-2);
+}
+.eco-badge.main { color: var(--ok); }
+.eco-badge.open { color: var(--accent-strong); }
+.eco-badge.closed { color: var(--muted); }
+.eco-badge.blocked { color: var(--alert); box-shadow: inset 0 0 0 var(--hair) var(--alert-line); }
