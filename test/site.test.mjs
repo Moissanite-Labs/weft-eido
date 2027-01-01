@@ -423,3 +423,24 @@ test("each soundtrack player names its track", () => {
   assert.match(js, /nameBtn\("Pause"\); \}\);/, "playing renames the button");
   assert.match(js, /nameBtn\("Play"\); drive\(null\); paintTime\(\); \};/, "pausing renames it back");
 });
+
+test("each soundtrack time readout names its track", () => {
+  // The readout text is figures only: "0:00 / 2:58" and
+  // "0:00 / 0:05". Heard out of visual context, neither says which
+  // track it belongs to. A visually hidden prefix before each
+  // readout names the track. The prefix sits beside the readout,
+  // not inside it, because paintTime rewrites the readout text on
+  // every timeupdate. Neither part is a live region, so the
+  // per-second update stays silent unless a reader lands on it.
+  const html = fs.readFileSync(path.join(siteDir, "causal-harmonic", "soundtrack.html"), "utf8");
+  const readouts = [...html.matchAll(/<span class="numbers"><span class="visually-hidden">([^<]*)<\/span><span data-time>([^<]*)<\/span><\/span>/g)];
+  assert.equal(readouts.length, 2, "both readouts carry a prefix");
+  assert.deepEqual(readouts.map((m) => m[1]), ["Time in The Paracausal Loom: ", "Time in the kernel render: "]);
+  assert.deepEqual(readouts.map((m) => m[2]), ["0:00 / 2:58", "0:00 / 0:05"]);
+  assert.ok(!/data-time[^>]*aria-live/.test(html), "the readout is not a live region");
+  const css = fs.readFileSync(path.join(siteDir, "assets", "site.css"), "utf8");
+  assert.match(css, /\.visually-hidden \{ display: inline-block;/, "the hidden prefix keeps its hairline box in flow");
+  assert.match(css, /\.player:not\(\.is-live\) :is\([^)]*\.numbers[^)]*\) \{ display: none; \}/, "without script the whole readout stays hidden");
+  const js = fs.readFileSync(path.join(siteDir, "assets", "harmonic.js"), "utf8");
+  assert.match(js, /time\.textContent = label;/, "the script rewrites only the readout, so the prefix survives");
+});

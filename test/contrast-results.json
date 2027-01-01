@@ -1,7 +1,7 @@
 {
   "generatedBy": "scripts/contrast-audit.mjs",
   "source": "site/assets/site.css",
-  "cssSha256": "145505de6d0572d483cc53cd4c2ee4950fbd37b127f63df6fb477ccd533d40ed",
+  "cssSha256": "058352b77a46a300dcc2644b0e8eeb7f41482975686aa7b66c8c59382ef4382a",
   "defaultHue": 196,
   "bar": 4.5,
   "largeTextBar": 3,

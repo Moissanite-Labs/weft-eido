@@ -121,7 +121,7 @@ p { margin: 0; }
 ul, ol { margin: 0; padding-inline-start: 1.3em; }
 li + li { margin-block-start: 0.35em; }
 hr { border: 0; block-size: var(--hair); background: var(--line); margin: 0; }
-.visually-hidden { clip-path: inset(50%); block-size: var(--hair); inline-size: var(--hair); overflow: hidden; white-space: nowrap; }
+.visually-hidden { display: inline-block; clip-path: inset(50%); block-size: var(--hair); inline-size: var(--hair); overflow: hidden; white-space: nowrap; }
 .skip { clip-path: inset(50%); block-size: var(--hair); overflow: hidden; display: block; }
 .skip:focus { clip-path: none; block-size: auto; padding: 0.5rem 0.75rem; background: var(--ink); color: var(--bg); }
 main#main:focus { outline: none; }
@@ -303,7 +303,7 @@ html.reduced-motion .preview { transition: none; }
 .player .controls { flex-wrap: nowrap; }
 .player [data-seek] { flex: 1; min-inline-size: 4rem; }
 .player [data-time] { white-space: nowrap; }
-.player:not(.is-live) :is([data-play], [data-seek], [data-time], canvas) { display: none; }
+.player:not(.is-live) :is([data-play], [data-seek], [data-time], .numbers, canvas) { display: none; }
 .player.is-live audio { display: none; }
 .cover { inline-size: min(100%, 24rem); block-size: auto; border-radius: var(--radius-sm); }
 .lyrics { padding-inline-start: 0; list-style: none; display: grid; gap: 0.15rem; }
