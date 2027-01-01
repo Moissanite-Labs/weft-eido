@@ -37,8 +37,76 @@ export const FIELD = Object.freeze({
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
+// Inputs are checked at the door. A non-number or non-finite value is a
+// TypeError. A finite value out of range is a RangeError. Without this a
+// NaN weight or a string number loads silently and the map comes back NaN.
+const needNumber = (v, name) => {
+  if (typeof v !== "number" || !Number.isFinite(v)) throw new TypeError(`${name} must be a finite number`);
+  return v;
+};
+const needPositive = (v, name) => {
+  needNumber(v, name);
+  if (v <= 0) throw new RangeError(`${name} must be positive`);
+  return v;
+};
+const needNonNegative = (v, name) => {
+  needNumber(v, name);
+  if (v < 0) throw new RangeError(`${name} must not be negative`);
+  return v;
+};
+const needInteger = (v, name, min) => {
+  needNumber(v, name);
+  if (!Number.isInteger(v) || v < min) throw new RangeError(`${name} must be an integer of at least ${min}`);
+  return v;
+};
+const needArray = (v, name) => {
+  if (!Array.isArray(v)) throw new TypeError(`${name} must be an array`);
+  return v;
+};
+const needPoint = (v, name) => {
+  if (!v || typeof v !== "object") throw new TypeError(`${name} must be a point with x and y`);
+  needNumber(v.x, `${name}.x`);
+  needNumber(v.y, `${name}.y`);
+  return v;
+};
+const needPlaces = (places) => {
+  needArray(places, "places");
+  places.forEach((place, i) => {
+    if (!place || typeof place !== "object") throw new TypeError(`places[${i}] must be an object`);
+    needNonNegative(place.weight, `places[${i}].weight`);
+  });
+  return places;
+};
+const maxWeight = (places) => places.reduce((m, place) => Math.max(m, place.weight), 0);
+// A zero weight takes the base radius and amplitude 0. An all-zero set has
+// ratio 0 for every place instead of 0/0.
+const weightRatio = (weight, maxW) => (maxW === 0 ? 0 : weight / maxW);
+const needSources = (src) => {
+  needArray(src, "src");
+  src.forEach((source, i) => {
+    needPoint(source, `src[${i}]`);
+    needNumber(source.amp, `src[${i}].amp`);
+    needNumber(source.k, `src[${i}].k`);
+    needNumber(source.omega, `src[${i}].omega`);
+    needPositive(source.reach, `src[${i}].reach`);
+    needNumber(source.phase, `src[${i}].phase`);
+  });
+  return src;
+};
+const needBoostGain = (boost, gain) => {
+  needInteger(boost, "boost", -1);
+  needNumber(gain, "gain");
+};
+
 /** Exclusion radius of a source: room for its rings and its label. */
-export const sourceRadius = (weight, maxWeight, w, h) => Math.min(w, h) * (0.07 + 0.065 * Math.sqrt(weight / maxWeight));
+export const sourceRadius = (weight, maxW, w, h) => {
+  needNonNegative(weight, "weight");
+  needNonNegative(maxW, "maxWeight");
+  if (weight > 0 && maxW === 0) throw new RangeError("maxWeight must be positive when weight is positive");
+  needPositive(w, "w");
+  needPositive(h, "h");
+  return Math.min(w, h) * (0.07 + 0.065 * Math.sqrt(weightRatio(weight, maxW)));
+};
 
 /**
  * Settle the sources into place. Deterministic: the same places in the same
@@ -47,8 +115,18 @@ export const sourceRadius = (weight, maxWeight, w, h) => Math.min(w, h) * (0.07 
  * the settling as the map arrives.
  */
 export function settle(places, { width, height, steps = FIELD.SETTLE_STEPS, record = 0, from = null } = {}) {
+  needPlaces(places);
+  needPositive(width, "width");
+  needPositive(height, "height");
+  needInteger(steps, "steps", 0);
+  needInteger(record, "record", 0);
+  if (from !== null) {
+    needArray(from, "from");
+    if (from.length !== places.length) throw new RangeError("from must have one point per place");
+    from.forEach((q, i) => needPoint(q, `from[${i}]`));
+  }
   const n = places.length;
-  const maxW = Math.max(...places.map((p) => p.weight));
+  const maxW = maxWeight(places);
   const r = places.map((p) => sourceRadius(p.weight, maxW, width, height));
   const golden = Math.PI * (3 - Math.sqrt(5));
   const pos = from
@@ -106,19 +184,28 @@ export function settle(places, { width, height, steps = FIELD.SETTLE_STEPS, reco
  * [0, 1] shortens the wavelength (more fringes for a denser style).
  */
 export function sources(places, pos, { width, height, density = 0.4 } = {}) {
+  needPlaces(places);
+  needArray(pos, "pos");
+  if (pos.length !== places.length) throw new RangeError("pos must have one point per place");
+  pos.forEach((q, i) => needPoint(q, `pos[${i}]`));
+  needPositive(width, "width");
+  needPositive(height, "height");
+  needNumber(density, "density");
   const side = Math.min(width, height);
-  const maxW = Math.max(...places.map((p) => p.weight));
+  const maxW = maxWeight(places);
   const lambda0 = side * (0.27 - 0.1 * clamp(density, 0, 1));
   return places.map((p, i) => {
-    const fam = FAMILIES[p.family] || FAMILIES.research;
+    // Own keys only. An inherited name such as "toString" takes the stated
+    // fallback instead of slipping past it with NaN values.
+    const fam = Object.hasOwn(FAMILIES, p.family) ? FAMILIES[p.family] : FAMILIES.research;
     const f = FIELD.F0 * fam.ratio;
     const lambda = lambda0 / fam.ratio;
     return {
       x: pos[i].x, y: pos[i].y,
-      amp: Math.sqrt(p.weight / maxW),
+      amp: Math.sqrt(weightRatio(p.weight, maxW)),
       k: TAU / lambda,
       omega: TAU * f,
-      reach: side * (REACH[p.state] ?? REACH.open),
+      reach: side * (Object.hasOwn(REACH, p.state) ? REACH[p.state] : REACH.open),
       phase: 0,
       family: p.family,
       lambda, f,
@@ -128,6 +215,12 @@ export function sources(places, pos, { width, height, density = 0.4 } = {}) {
 
 /** ψ at one point. `boost` scales one source (the one under the pointer). */
 export function fieldAt(x, y, t, src, { d0 = 40, boost = -1, gain = 1.8 } = {}) {
+  needNumber(x, "x");
+  needNumber(y, "y");
+  needNumber(t, "t");
+  needSources(src);
+  needPositive(d0, "d0");
+  needBoostGain(boost, gain);
   let psi = 0;
   for (let i = 0; i < src.length; i += 1) {
     const s = src[i];
@@ -147,6 +240,11 @@ export function fieldAt(x, y, t, src, { d0 = 40, boost = -1, gain = 1.8 } = {}) 
  * `reuse` to refill it in place while the sources move.
  */
 export function prepareGrid(src, cols, rows, cell, { d0 = 40, reuse = null } = {}) {
+  needSources(src);
+  needInteger(cols, "cols", 1);
+  needInteger(rows, "rows", 1);
+  needPositive(cell, "cell");
+  needPositive(d0, "d0");
   const n = cols * rows;
   const keep = reuse && reuse.cols === cols && reuse.rows === rows && reuse.re.length === src.length;
   const make = () => src.map(() => new Float32Array(n));
@@ -196,9 +294,41 @@ function addWave(out, re, im, ph, g) {
  * source is silent, so the map draws itself outward from each source.
  */
 export function sampleGrid(grid, src, t, out, { boost = -1, gain = 1.8, jitter = null, arrive = null } = {}) {
+  if (!grid || typeof grid !== "object") throw new TypeError("grid must be an object from prepareGrid");
+  needInteger(grid.cols, "grid.cols", 1);
+  needInteger(grid.rows, "grid.rows", 1);
+  needSources(src);
+  src.forEach((source, i) => needPositive(source.lambda, `src[${i}].lambda`));
+  for (const key of ["re", "im", "dist"]) {
+    if (!Array.isArray(grid[key]) || grid[key].length < src.length) {
+      throw new RangeError(`grid.${key} must hold one row per source`);
+    }
+    for (let i = 0; i < src.length; i += 1) {
+      if (!grid[key][i] || grid[key][i].length !== grid.cols * grid.rows) {
+        throw new RangeError(`grid.${key}[${i}] must hold cols times rows values`);
+      }
+    }
+  }
+  if (!Array.isArray(grid.reach) || grid.reach.length < src.length) {
+    throw new RangeError("grid.reach must hold one value per source");
+  }
+  for (let i = 0; i < src.length; i += 1) needNumber(grid.reach[i], `grid.reach[${i}]`);
+  needNumber(t, "t");
+  if (!out || typeof out.fill !== "function" || out.length !== grid.cols * grid.rows) {
+    throw new RangeError("out must hold cols times rows values");
+  }
+  needBoostGain(boost, gain);
+  if (jitter !== null && typeof jitter !== "function") throw new TypeError("jitter must be a function or null");
+  if (arrive !== null && typeof arrive !== "function") throw new TypeError("arrive must be a function or null");
   out.fill(0);
-  const phase = (S, s) => S.omega * t - S.phase - (jitter ? jitter(s) : 0);
+  const phase = (S, s) => S.omega * t - S.phase - (jitter ? needNumber(jitter(s), "jitter result") : 0);
   const fronts = arrive ? src.map((_, s) => arrive(s)) : null;
+  if (fronts) {
+    for (let s = 0; s < fronts.length; s += 1) {
+      // Infinity means the front has settled; any other non-number is refused.
+      if (typeof fronts[s] !== "number" || Number.isNaN(fronts[s])) throw new TypeError("arrive result must be a number");
+    }
+  }
   const soft = (S) => S.lambda * 0.6;
   // Once every front has crossed the whole grid, nothing is silent any more.
   const arrived = !fronts || fronts.every((f, s) => f >= grid.reach[s] + soft(src[s]));
@@ -262,6 +392,19 @@ function pushCrossing(out, edge, values, cols, level) {
   if (down) out.push(i + 0.5, j + 0.5 + u); else out.push(i + 0.5 + u, j + 0.5);
 }
 
+// The contour readers share one door: grid shape, level, alive, and every
+// sampled value checked before a single segment is traced.
+function needField(values, cols, rows, level, alive) {
+  needInteger(cols, "cols", 1);
+  needInteger(rows, "rows", 1);
+  needNumber(level, "level");
+  needNonNegative(alive, "alive");
+  if (!values || typeof values.length !== "number" || values.length < cols * rows) {
+    throw new RangeError("values must hold cols times rows values");
+  }
+  for (let q = 0; q < cols * rows; q += 1) needNumber(values[q], `values[${q}]`);
+}
+
 /**
  * Segments where a sampled field crosses `level`. Returns a flat array
  * [x1, y1, x2, y2, …] in grid-cell coordinates (cell centres at i + 0.5,
@@ -269,6 +412,7 @@ function pushCrossing(out, edge, values, cols, level) {
  * in still water a node line would only trace noise.
  */
 export function isolines(values, cols, rows, level = 0, alive = 0) {
+  needField(values, cols, rows, level, alive);
   const out = [];
   march(values, cols, rows, level, alive, (a, b) => { pushCrossing(out, a, values, cols, level); pushCrossing(out, b, values, cols, level); });
   return out;
@@ -282,6 +426,7 @@ let linkA = new Int32Array(0), linkB = new Int32Array(0);
  * segments, and have no doubled dots where segments meet.
  */
 export function contours(values, cols, rows, level = 0, alive = 0) {
+  needField(values, cols, rows, level, alive);
   const edges = 2 * cols * rows;
   if (linkA.length < edges) { linkA = new Int32Array(edges); linkB = new Int32Array(edges); }
   const A = linkA, B = linkB, touched = [];
@@ -310,6 +455,13 @@ export function contours(values, cols, rows, level = 0, alive = 0) {
 
 /** The source nearest (x, y) within its exclusion radius, or −1. */
 export function nearestSource(pos, radii, x, y) {
+  needArray(pos, "pos");
+  needArray(radii, "radii");
+  if (radii.length !== pos.length) throw new RangeError("radii must have one value per position");
+  pos.forEach((q, i) => needPoint(q, `pos[${i}]`));
+  radii.forEach((radius, i) => needNonNegative(radius, `radii[${i}]`));
+  if (typeof x !== "number" || typeof y !== "number") throw new TypeError("x and y must be numbers");
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return -1;
   let best = -1, bestD = Infinity;
   for (let i = 0; i < pos.length; i += 1) {
     const d = Math.hypot(x - pos[i].x, y - pos[i].y);
@@ -320,6 +472,10 @@ export function nearestSource(pos, radii, x, y) {
 
 /** Period in seconds of the drift between two families' fringes. */
 export const beatPeriod = (a, b) => {
+  for (const name of [a, b]) {
+    if (typeof name !== "string") throw new TypeError("family names must be strings");
+    if (!Object.hasOwn(FAMILIES, name)) throw new RangeError(`unknown family: ${name}`);
+  }
   const df = Math.abs(FIELD.F0 * (FAMILIES[a].ratio - FAMILIES[b].ratio));
   return df === 0 ? Infinity : 1 / df;
 };
