@@ -16,8 +16,14 @@ function element(dataset = {}, options = {}) {
     textContent: options.text ?? "start",
     listeners: {},
     classes: new Set(options.classes ?? []),
+    attrs: {},
     style: { setProperty: () => {} },
-    setAttribute: () => {},
+    setAttribute(name, value) {
+      el.attrs[name] = value;
+    },
+    getAttribute(name) {
+      return name in el.attrs ? el.attrs[name] : null;
+    },
     addEventListener(type, fn) {
       (el.listeners[type] ??= []).push(fn);
     },
@@ -40,12 +46,16 @@ function element(dataset = {}, options = {}) {
 }
 
 function segmentGroup(name, values, active) {
-  const buttons = values.map((value) =>
-    element(
+  const buttons = values.map((value) => {
+    const button = element(
       { segment: value },
       { tag: "BUTTON", type: "button", classes: value === active ? ["is-active"] : [] },
-    ),
-  );
+    );
+    // The merged shape check reads aria-pressed with getAttribute and
+    // expects it to agree with the is-active mark.
+    button.attrs["aria-pressed"] = value === active ? "true" : "false";
+    return button;
+  });
   const group = element({ segmentGroup: name }, { tag: "DIV" });
   group.querySelectorAll = (selector) => (selector === "button[data-segment]" ? buttons : []);
   return { group, buttons };
@@ -82,9 +92,20 @@ function harness({ ranges = [], outputs = [], actions = [], groups = [] } = {}) 
       return outputs.find((el) => selector === `[data-range-output="${el.dataset.rangeOutput}"]`) ?? null;
     },
     querySelectorAll: (selector) => {
-      if (selector === "input[data-range]") return ranges;
+      if (selector === "[data-stage]") return [stage];
+      if (selector === "input[data-range]" || selector === "[data-range]") return ranges;
       if (selector === "[data-action]") return actions;
       if (selector === "[data-segment-group]") return groups;
+      if (selector === "[data-segment]") {
+        return groups.flatMap((group) => group.querySelectorAll("button[data-segment]"));
+      }
+      if (selector === "[data-range-output]") return outputs;
+      // Range output writes use an interpolated selector; answer it by
+      // dataset name so every matching readout updates.
+      const outputName = /^\[data-range-output="([^"]*)"\]$/.exec(selector);
+      if (outputName) {
+        return outputs.filter((output) => output.dataset.rangeOutput === outputName[1]);
+      }
       return [];
     },
   };
@@ -150,8 +171,10 @@ test("range values on the page feed the state at mount, before the first render"
 
 test("the active segment button feeds the state at mount, inactive buttons do not", () => {
   const lens = segmentGroup("lens", ["matrix", "parametric", "causal"], "causal");
-  const mode = segmentGroup("mode", ["a", "b"], null);
-  const h = harness({ groups: [lens.group, mode.group] });
+  // A group with no active button no longer mounts: the merged shape
+  // check requires exactly one active button per group, and that case
+  // is covered as a mount failure in research-explainer-segments.test.mjs.
+  const h = harness({ groups: [lens.group] });
   const calls = [];
   const renders = [];
   try {
@@ -168,7 +191,6 @@ test("the active segment button feeds the state at mount, inactive buttons do no
     assert.deepEqual(calls, [["lens", "causal"]]);
     assert.equal(handle.getState().lens, "causal");
     assert.equal(renders[0].lens, "causal");
-    assert.equal("mode" in handle.getState(), false);
   } finally {
     h.restore();
   }
@@ -201,12 +223,13 @@ test("controls that already match the state mount with the same values, once eac
       ["range", "radius", 1.2],
     ]);
     assert.deepEqual(handle.getState(), { radius: 1.2, novelty: 0.35, lens: "matrix" });
-    // A host with no segment or range function still mounts clean.
-    const bare = mountResearchExplainer(
-      h.root,
-      config({ segment: undefined, range: undefined }),
+    // A host with no segment or range function no longer mounts clean
+    // while those controls are present: the merged unwired check names
+    // every gap at mount.
+    assert.throws(
+      () => mountResearchExplainer(h.root, config({ segment: undefined, range: undefined })),
+      /no function handler: segment group "lens", range "radius"/,
     );
-    assert.equal(bare.getState().radius, 1.2);
   } finally {
     h.restore();
   }

@@ -75,10 +75,22 @@ function harness({ controls = true } = {}) {
       return null;
     },
     querySelectorAll: (selector) => {
+      if (selector === "[data-stage]") return [canvas];
       if (!controls) return [];
-      if (selector === "[data-action]") return [unknown, known];
-      if (selector === "[data-segment-group]") return [group];
       if (selector === "input[data-range]") return [range];
+      // Answer any [data-name] or [data-name="value"] selector — the
+      // mount reads controls and writes outputs/KPIs through
+      // interpolated selectors like [data-range-output="radius"] — by
+      // matching the stand-ins' dataset keys.
+      const match = selector.match(/^\[data-([a-z-]+)(?:="([^"]*)")?\]$/);
+      if (match) {
+        const key = match[1].replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+        return [unknown, known, segA, segB, group, range, output].filter((el) => {
+          const value = el.dataset[key];
+          if (value === undefined) return false;
+          return match[2] === undefined || value === match[2];
+        });
+      }
       return [];
     },
   };

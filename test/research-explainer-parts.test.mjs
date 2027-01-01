@@ -173,11 +173,19 @@ test("duplicate range names and a stray range element fail, well-shaped parts mo
     h.restore();
   }
 
+  // The group needs exactly one active button with matching aria-pressed
+  // to pass the segment shape check. The active mark sits on a sibling,
+  // because a click on the already-active button is a no-op and this
+  // test asserts the click on button moves the state.
   const button = element({ segment: "matrix" });
-  const group = element({ segmentGroup: "lens" }, [button]);
+  button.attrs["aria-pressed"] = "false";
+  const activeButton = element({ segment: "causal" });
+  activeButton.active = true;
+  activeButton.attrs["aria-pressed"] = "true";
+  const group = element({ segmentGroup: "lens" }, [button, activeButton]);
   const input = element({ range: "radius" });
   h = harness({
-    segments: [button],
+    segments: [button, activeButton],
     groups: [group],
     ranges: [input],
     rangeInputs: [input],
