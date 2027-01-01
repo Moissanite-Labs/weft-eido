@@ -60,3 +60,14 @@ test("a repeat of the current level repaints nothing", () => {
   assert.match(listener, /if \(!changed\) return;/);
   assert.match(listener, /if \(next !== off\)/);
 });
+
+test("the headless panel carries every method the listener calls", () => {
+  const start = js.indexOf("function headless()");
+  const end = js.indexOf("function buildPanel()", start);
+  assert.ok(start >= 0 && end > start, "headless() found in condense.js");
+  const headless = js.slice(start, end);
+  for (const method of ["announce", "update", "setMin", "setOff", "destroy"]) {
+    assert.match(headless, new RegExp(`\\b${method}\\(`), `headless ${method}`);
+  }
+  assert.match(js, /return \{ announce, update, setOff, setMin, destroy/);
+});

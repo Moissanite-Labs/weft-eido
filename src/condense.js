@@ -717,6 +717,7 @@ export function setupCondense(data, reading, options = {}) {
     return {
       announce() {},
       update() {},
+      setMin() {},
       setOff(o, show = true) {
         off = o;
         html.classList.toggle("cx-off", o);
