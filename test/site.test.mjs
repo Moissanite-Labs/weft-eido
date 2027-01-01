@@ -332,3 +332,20 @@ test("the probe figures move from the keyboard", () => {
   assert.match(js, /ArrowUp: \[0, step\]/, "tongues keys move coupling as well as drive");
   assert.match(js, /ev\.shiftKey \? 0\.1 : 0\.01/, "shift takes the coarse step");
 });
+
+test("controls a hand aims at floor at 2.75rem tall", () => {
+  // 2.75rem is 44 pixels at the default root size. Every button class,
+  // the nav links, and the sliders carry that floor, and no smaller
+  // floor returns for them. The .preview .chip demo rule is not a
+  // control on a static page and keeps its own size.
+  const css = fs.readFileSync(path.join(siteDir, "assets", "site.css"), "utf8");
+  for (const sel of [".weft-nav a", ".weft-nav .theme", ".btn, .chip", ".copy", ".segmented button"]) {
+    const esc = sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    assert.match(css, new RegExp(`${esc} \\{[^}]*min-block-size: 2\\.75rem`), `${sel} floors at 2.75rem`);
+  }
+  assert.match(css, /input\[type="range"\] \{[^}]*min-block-size: 2\.75rem/, "sliders floor at 2.75rem");
+  assert.doesNotMatch(css, /\.btn\.small, \.chip \{[^}]*min-block-size/, "small buttons keep the shared floor");
+  for (const small of ["2.5rem", "2.1rem", "1.9rem", "1.75rem"]) {
+    assert.ok(!css.includes(`min-block-size: ${small}`), `no ${small} floor returns`);
+  }
+});
