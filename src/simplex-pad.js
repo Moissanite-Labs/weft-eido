@@ -82,7 +82,8 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 /**
  * Mount an SVG simplex pad. `labels` are the three vertex names; `onChange`
  * receives normalised weights [wA, wB, wC]. Keyboard: arrow keys move the
- * point by 2% of the triangle height.
+ * point by 2% of the triangle height. The handle is { set, get, destroy }:
+ * destroy removes the pad and stops it, and set rests after that.
  */
 export function mountSimplexPad(container, options) {
   if (!container || typeof container.appendChild !== "function") {
@@ -152,7 +153,9 @@ export function mountSimplexPad(container, options) {
     });
     svg.setAttribute("aria-valuetext", labels.map((l, i) => `${l} ${Math.round(current[i] * 100)}%`).join(", "));
   };
+let destroyed = false;
   const set = (w, emit = true, rest = true) => {
+    if (destroyed) return;
     checkWeights(w);
     if (w.length !== 3) throw new RangeError("weights must have exactly three entries");
     const next = projectToSimplex(w);
@@ -177,6 +180,7 @@ export function mountSimplexPad(container, options) {
   };
   let dragging = false;
   svg.addEventListener("pointerdown", (ev) => {
+    if (destroyed) return;
     const p = toLocal(ev);
     if (!p) return;
     dragging = true;
@@ -196,6 +200,7 @@ export function mountSimplexPad(container, options) {
   svg.addEventListener("pointerup", stop);
   svg.addEventListener("pointercancel", stop);
   svg.addEventListener("keydown", (ev) => {
+    if (destroyed) return;
     const d = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[ev.key];
     if (!d) return;
     ev.preventDefault();
@@ -205,5 +210,11 @@ export function mountSimplexPad(container, options) {
   });
   container.appendChild(svg);
   draw();
-  return { set, get: () => current.slice() };
+  const destroy = () => {
+    if (destroyed) return;
+    destroyed = true;
+    dragging = false;
+    svg.remove();
+  };
+  return { set, get: () => current.slice(), destroy };
 }
