@@ -50,14 +50,21 @@ function harness() {
       watched.push("disconnect");
     }
   };
-  const page = { stage: stage("old"), kpi: { textContent: "start" } };
+  // The stage list answers [data-stage] the way the merged mount and the
+  // per-render lookup read it; the KPI target carries its dataset name and
+  // answers the interpolated [data-kpi="name"] write selector.
+  const page = {
+    stage: stage("old"),
+    kpi: { dataset: { kpi: "n" }, textContent: "start" },
+  };
   const root = {
-    querySelector: (selector) => {
-      if (selector === "[data-stage]") return page.stage;
-      if (selector === '[data-kpi="n"]') return page.kpi;
-      return null;
+    querySelectorAll: (selector) => {
+      if (selector === "[data-stage]") return page.stage ? [page.stage] : [];
+      if (selector === "[data-kpi]") return [page.kpi];
+      const kpiName = /^\[data-kpi="([^"]*)"\]$/.exec(selector);
+      if (kpiName) return page.kpi.dataset.kpi === kpiName[1] ? [page.kpi] : [];
+      return [];
     },
-    querySelectorAll: () => [],
   };
   const drawn = [];
   const handle = mountResearchExplainer(root, {

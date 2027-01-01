@@ -27,12 +27,12 @@ import { nearestRatio, intervalName, cents, TAU } from "./harmonic-math.js";
 import { settle, sources, prepareGrid, sampleGrid, contours, nearestSource, beatPeriod, FAMILIES, FIELD } from "./field-math.js";
 
 const $ = (sel, el = document) => el.querySelector(sel);
-const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
-const clamp01 = (v) => clamp(v, 0, 1);
-const smooth = (u) => { const x = clamp01(u); return x * x * (3 - 2 * x); };
-
 /* Inspectable bounds. Every state entry is clamped into [MIN, MAX]. */
 export const BOUNDS = Object.freeze({ MIN: 0, MAX: 1, JERK_MAX: 0.09, SCROLL_MAX: 2.4, TENSION_REST: 0.55, TENSION_JERK: 0.45 });
+
+const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+const clamp01 = (v) => clamp(v, BOUNDS.MIN, BOUNDS.MAX);
+const smooth = (u) => { const x = clamp01(u); return x * x * (3 - 2 * x); };
 
 const PRESETS = {
   calm: { rounding: 0.85, density: 0.3, hue: 0.5444, contrast: 0.05 },
@@ -107,7 +107,7 @@ function paintState() {
     `w [${S.w.map((x) => x.toFixed(2)).join(", ")}]  Σ ${S.w.reduce((a, b) => a + b, 0).toFixed(2)}\n` +
     `hue ${(v.hue * 360).toFixed(0)}°  rounding ${v.rounding.toFixed(2)}  density ${v.density.toFixed(2)}  contrast ${v.contrast.toFixed(2)}\n` +
     `rest ${S.rest.toFixed(2)}  scroll ${S.scroll.toFixed(2)}  jerk ${S.jerk.toFixed(2)}  tension ${tension().toFixed(2)}  flow ${flowOn ? "on" : "off"}\n` +
-    `every entry in [0, 1]`);
+    `ratio ${S.ratio.toFixed(3)} in [1, 2]; every other entry in [${BOUNDS.MIN}, ${BOUNDS.MAX}]`);
 }
 
 /* ---------- 1. The medium, written out ---------- */
@@ -239,9 +239,14 @@ const MAP = { w: 0, h: 0, pos: null, r: null, frames: null, frame: -1, src: null
 let hoverPlace = null;
 let waveTime = 0;
 
+let describedId = null;
 function describe(place) {
   const out = $("#eco-field-readout");
   if (!out || !place) return;
+  // The readout is a live region. A move across one place, or focus and
+  // pointer landing on the same link, writes it once, not on every event.
+  if (place.id === describedId) return;
+  describedId = place.id;
   const packed = packLabel(place.code, 8);
   const words = [...packed.words].map((w) => "0x" + w.toString(16).padStart(8, "0")).join(" ");
   out.textContent = `${place.name}. ${place.status}. ${place.how}\nGlyph label "${place.code}" packs to ${words}`;
@@ -249,26 +254,31 @@ function describe(place) {
 }
 
 function layoutMap(w, h, density) {
-  const prev = MAP.w && MAP.pos ? MAP.pos.map((p) => ({ x: (p.x / MAP.w) * w, y: (p.y / MAP.h) * h })) : null;
-  const run = settle(PLACES, { width: w, height: h, record: prev ? 0 : 8, from: prev });
-  MAP.w = w; MAP.h = h; MAP.pos = run.pos; MAP.r = run.r; MAP.frames = prev ? null : run.frames;
+  // Only the wavelength depends on density. At the same box size the settled
+  // positions stand, so a density change rebuilds the sources and grid alone.
+  // The buffers, edge window, and offscreen canvas keep their size too.
+  if (!MAP.pos || MAP.w !== w || MAP.h !== h) {
+    const prev = MAP.w && MAP.pos ? MAP.pos.map((p) => ({ x: (p.x / MAP.w) * w, y: (p.y / MAP.h) * h })) : null;
+    const run = settle(PLACES, { width: w, height: h, record: prev ? 0 : 8, from: prev });
+    MAP.w = w; MAP.h = h; MAP.pos = run.pos; MAP.r = run.r; MAP.frames = prev ? null : run.frames;
+    MAP.cell = Math.max(5, Math.min(w, h) / 92);
+    MAP.cols = Math.ceil(w / MAP.cell) + 1; MAP.rows = Math.ceil(h / MAP.cell) + 1;
+    MAP.d0 = Math.min(w, h) * 0.07;
+    MAP.buf = new Float32Array(MAP.cols * MAP.rows);
+    // Edge window: the field thins to nothing at the canvas edge, so it has no rim.
+    MAP.win = new Float32Array(MAP.cols * MAP.rows);
+    const ex = MAP.cols * 0.14, ey = MAP.rows * 0.16;
+    for (let j = 0; j < MAP.rows; j += 1) for (let i = 0; i < MAP.cols; i += 1) {
+      const u = Math.min(1, Math.min(i, MAP.cols - 1 - i) / ex), q = Math.min(1, Math.min(j, MAP.rows - 1 - j) / ey);
+      MAP.win[j * MAP.cols + i] = u * u * (3 - 2 * u) * q * q * (3 - 2 * q);
+    }
+    MAP.off = document.createElement("canvas");
+    MAP.off.width = MAP.cols; MAP.off.height = MAP.rows;
+    MAP.img = MAP.off.getContext("2d").createImageData(MAP.cols, MAP.rows);
+  }
   MAP.density = density; MAP.frame = -1;
   MAP.src = sources(PLACES, MAP.pos, { width: w, height: h, density });
-  MAP.cell = Math.max(5, Math.min(w, h) / 92);
-  MAP.cols = Math.ceil(w / MAP.cell) + 1; MAP.rows = Math.ceil(h / MAP.cell) + 1;
-  MAP.d0 = Math.min(w, h) * 0.07;
-  MAP.grid = prepareGrid(MAP.src, MAP.cols, MAP.rows, MAP.cell, { d0: MAP.d0 });
-  MAP.buf = new Float32Array(MAP.cols * MAP.rows);
-  // Edge window: the field thins to nothing at the canvas edge, so it has no rim.
-  MAP.win = new Float32Array(MAP.cols * MAP.rows);
-  const ex = MAP.cols * 0.14, ey = MAP.rows * 0.16;
-  for (let j = 0; j < MAP.rows; j += 1) for (let i = 0; i < MAP.cols; i += 1) {
-    const u = Math.min(1, Math.min(i, MAP.cols - 1 - i) / ex), q = Math.min(1, Math.min(j, MAP.rows - 1 - j) / ey);
-    MAP.win[j * MAP.cols + i] = u * u * (3 - 2 * u) * q * q * (3 - 2 * q);
-  }
-  MAP.off = document.createElement("canvas");
-  MAP.off.width = MAP.cols; MAP.off.height = MAP.rows;
-  MAP.img = MAP.off.getContext("2d").createImageData(MAP.cols, MAP.rows);
+  MAP.grid = prepareGrid(MAP.src, MAP.cols, MAP.rows, MAP.cell, { d0: MAP.d0, reuse: MAP.grid });
 }
 
 function paintField() {
@@ -470,8 +480,16 @@ function boot() {
     });
   }
   const flowBtn = $("#eco-flow");
-  const paintFlow = () => { if (flowBtn) { flowBtn.setAttribute("aria-pressed", flowOn ? "true" : "false"); flowBtn.textContent = flowOn ? "Flow: on" : "Flow: off"; } };
+  const paintFlow = () => {
+    if (!flowBtn) return;
+    const still = reduced();
+    if (still) flowOn = false;
+    flowBtn.disabled = still;
+    flowBtn.setAttribute("aria-pressed", flowOn ? "true" : "false");
+    flowBtn.textContent = still ? "Flow: off, reduced motion" : flowOn ? "Flow: on" : "Flow: off";
+  };
   paintFlow();
+  window.matchMedia("(prefers-reduced-motion: reduce)").addEventListener?.("change", () => { paintFlow(); paintState(); });
   flowBtn?.addEventListener("click", () => { flowOn = !flowOn && !reduced(); paintFlow(); paintState(); });
   setupReadingWeave({ onChange: (score) => { S.rest = clamp01(score); } });
   applyVars();
