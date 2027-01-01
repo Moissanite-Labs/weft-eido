@@ -244,3 +244,7 @@ export const PACE = Object.freeze({
 
 /** Backing scale of the medium. Its threads are faint hairlines behind the text, so it need not match a dense display. */
 export const mediumScale = (vw, vh, dpr) => Math.min(dpr, PACE.MEDIUM_SCALE, Math.max(1, Math.sqrt(PACE.MEDIUM_PIXELS / Math.max(1, vw * vh))));
+
+/** Ms until the resting medium is due again. 0 when it is due now, or was never drawn. */
+export const calmWakeDelay = (nowMs, mediumAt, calmMs = PACE.CALM_MS) =>
+  Number.isFinite(mediumAt) ? Math.max(0, mediumAt + calmMs - nowMs) : 0;
