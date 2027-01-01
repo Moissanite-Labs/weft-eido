@@ -36,8 +36,12 @@ function harness(startPref = "system", systemLight = true, opts = {}) {
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 10, height: 10 }),
   };
   const handlers = { document: {}, window: {} };
+  const meta = { attrs: new Map(), setAttribute(k, v) { this.attrs.set(k, v); }, getAttribute(k) { return this.attrs.get(k) ?? null; } };
   const document = {
     querySelectorAll: () => [btn],
+    // #93 writes the browser bar through this tag; the stand-in answers it
+    // so applyTheme's guarded write runs against a real-looking meta.
+    querySelector: (sel) => (sel === 'meta[name="theme-color"]' ? meta : null),
     addEventListener: (type, fn) => { handlers.document[type] = fn; },
   };
   const localStorage = { name: "local" };
