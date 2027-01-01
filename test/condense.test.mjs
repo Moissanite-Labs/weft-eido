@@ -656,3 +656,13 @@ test("a plain noun still fills the help panel", () => {
   assert.equal(spans.length, 3);
   for (const s of spans) assert.equal(s.textContent, "paper");
 });
+
+test("the ratchet tick rests while hidden or off, and the panel writes only what changed", () => {
+  const src = read("../src/condense.js");
+  assert.match(src, /const timer = setInterval\(\(\) => \{\s+if \(document\.hidden\) return;/);
+  assert.match(src, /wander\.start\(\);\s+\}\s+ui\.update\(\);\s+\}\s+\}, 200\);/);
+  assert.match(src, /if \(v !== lastView\) \{/);
+  assert.match(src, /if \(fillValue !== lastFill\) \{ lastFill = fillValue; fill\.style\.transform = fillValue; \}/);
+  assert.match(src, /if \(words !== lastWords\) \{ lastWords = words; wordsOut\.textContent = words; \}/);
+  assert.match(src, /if \(badgeText !== lastBadge\) \{ lastBadge = badgeText; badge\.textContent = badgeText; \}/);
+});

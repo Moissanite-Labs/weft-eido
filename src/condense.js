@@ -1087,6 +1087,8 @@ export function setupCondense(data, reading, options) {
       return passages.reduce((s, p) => s + p.words[passageView(p)], 0);
     };
     let lastStatus = "", flash = -Infinity;
+    // Last values written to the panel, so a tick that changes nothing writes nothing.
+    let lastView = -1, lastFill = "", lastWords = "", lastTime = "", lastMap = "", lastBadge = "", lastDebug = "";
     function announce(why) {
       if (why === "auto" || why === "eli5") {
         status.textContent = lastStatus = SQUEEZED[level];
@@ -1099,30 +1101,41 @@ export function setupCondense(data, reading, options) {
     }
     function update() {
       const v = view();
-      rungs.forEach((b, i) => {
-        b.setAttribute("aria-pressed", String(i === v));
-        b.classList.toggle("cx-past", i < v);
-      });
+      if (v !== lastView) {
+        lastView = v;
+        rungs.forEach((b, i) => {
+          b.setAttribute("aria-pressed", String(i === v));
+          b.classList.toggle("cx-past", i < v);
+        });
+      }
       const s = off ? "Condensing is off. The page stays as written." : performance.now() - flash < 4000 ? lastStatus : VOICE[level];
       if (s !== lastStatus) { status.textContent = s; lastStatus = s; }
       const r = reading.restless ?? 0;
-      fill.style.transform = `scaleX(${meterFill(r, level, { canFold, off, wandering: wander.on, eli5: withEli5 }).toFixed(3)})`;
+      const fillValue = `scaleX(${meterFill(r, level, { canFold, off, wandering: wander.on, eli5: withEli5 }).toFixed(3)})`;
+      if (fillValue !== lastFill) { lastFill = fillValue; fill.style.transform = fillValue; }
       const now = shownWords();
-      wordsOut.textContent = v ? `${fmt(now)} of ${fmt(full)}` : fmt(full);
-      timeOut.textContent = `${Math.max(1, Math.round(now / WPM))} min`;
+      const words = v ? `${fmt(now)} of ${fmt(full)}` : fmt(full);
+      if (words !== lastWords) { lastWords = words; wordsOut.textContent = words; }
+      const time = `${Math.max(1, Math.round(now / WPM))} min`;
+      if (time !== lastTime) { lastTime = time; timeOut.textContent = time; }
       // The map of how you read: passages kept as written because you read them.
       const kept = passages.filter((p) => p.lv < level && level <= 3).length;
-      map.hidden = !kept || off;
-      if (kept) map.textContent = `${kept} passage${kept === 1 ? "" : "s"} you read ${kept === 1 ? "stays" : "stay"} as ${kept === 1 ? "it was" : "they were"}.`;
-      restore.hidden = off || !level;
-      badge.hidden = !v;
-      badge.textContent = v ? ["", "1", "2", "3", "1L", "5"][v] : "";
+      const mapHidden = !kept || off;
+      if (map.hidden !== mapHidden) map.hidden = mapHidden;
+      const mapText = kept ? `${kept} passage${kept === 1 ? "" : "s"} you read ${kept === 1 ? "stays" : "stay"} as ${kept === 1 ? "it was" : "they were"}.` : "";
+      if (mapText !== lastMap) { lastMap = mapText; if (kept) map.textContent = mapText; }
+      const restoreHidden = off || !level;
+      if (restore.hidden !== restoreHidden) restore.hidden = restoreHidden;
+      if (badge.hidden !== !v) badge.hidden = !v;
+      const badgeText = v ? ["", "1", "2", "3", "1L", "5"][v] : "";
+      if (badgeText !== lastBadge) { lastBadge = badgeText; badge.textContent = badgeText; }
       if (debug) {
-        dbg.textContent = [
+        const debugText = [
           `restless ${r.toFixed(2)}  level ${level}${off ? " (off)" : ""}`,
           `next at  ${level < TLDR ? STEP_AT[level] : level === TLDR ? `wander ${WANDER_AT}` : "-"}`,
           `passages ${passages.length}, sections ${sections.length}, wander ${wander.on}`,
         ].join("\n");
+        if (debugText !== lastDebug) { lastDebug = debugText; dbg.textContent = debugText; }
       }
     }
     setMin(minimised);
@@ -1145,6 +1158,7 @@ export function setupCondense(data, reading, options) {
   render(false);
   ui.update();
   const timer = setInterval(() => {
+    if (document.hidden) return; // the reading score does not move while hidden
     if (!off) {
       const r = reading.restless ?? 0;
       const to = nextLevel(r, level, performance.now() - lastStep, { canFold });
@@ -1155,8 +1169,8 @@ export function setupCondense(data, reading, options) {
       } else if (withEli5 && shouldWander(r, level) && !wander.on) {
         wander.start();
       }
+      ui.update();
     }
-    ui.update();
   }, 200);
 
   return {
