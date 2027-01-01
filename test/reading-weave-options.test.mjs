@@ -60,3 +60,78 @@ test("a full valid option set passes the door", () => {
   }), null);
   delete globalThis.Element;
 });
+
+test("the no-argument call mounts with the defaults applied", () => {
+  const selectors = [];
+  const storeKeys = [];
+  class FakeEl {
+    constructor() {
+      this.classList = { add() {}, remove() {}, toggle() {} };
+      this.style = { setProperty() {}, removeProperty() {} };
+      this.children = {};
+    }
+    setAttribute() {}
+    append() {}
+    remove() {}
+    focus() {}
+    addEventListener() {}
+    removeEventListener() {}
+    closest() { return null; }
+    querySelector(s) { return this.leaf ? null : (this.children[s] ??= new FakeEl()); }
+    getContext() { return null; }
+    getBoundingClientRect() { return { left: 0, top: 0, width: 100, height: 20, bottom: 20 }; }
+  }
+  const blocks = [0, 1, 2].map(() => {
+    const el = new FakeEl();
+    el.leaf = true;
+    el.textContent = "one two three four five six";
+    return el;
+  });
+  const win = {
+    scrollX: 0, scrollY: 0, innerWidth: 1000, innerHeight: 800,
+    location: { search: "" },
+    matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
+    localStorage: {
+      getItem(k) { storeKeys.push(k); return null; },
+      setItem(k) { storeKeys.push(k); },
+      removeItem(k) { storeKeys.push(k); },
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    getComputedStyle: () => ({ position: "static", getPropertyValue: () => " " }),
+  };
+  globalThis.Element = FakeEl;
+  globalThis.window = win;
+  globalThis.document = {
+    defaultView: win,
+    documentElement: new FakeEl(),
+    body: new FakeEl(),
+    activeElement: null,
+    createElement: () => new FakeEl(),
+    createTextNode: (t) => ({ textContent: t }),
+    querySelectorAll(s) {
+      selectors.push(s);
+      return s === "main :is(p, li)" ? blocks : [];
+    },
+  };
+  globalThis.IntersectionObserver = class { observe() {} disconnect() {} };
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = () => {};
+  try {
+    const handle = setupReadingWeave();
+    assert.notEqual(handle, null);
+    assert.equal(handle.blocks.length, 3);
+    assert.ok(selectors.includes("main :is(p, li)"));
+    assert.ok(selectors.includes("header a, nav a, footer a, .btn, [data-eido-drift]"));
+    assert.ok(storeKeys.includes("eido-weave-off"));
+    assert.ok(storeKeys.includes("eido-weave-min"));
+    handle.destroy();
+  } finally {
+    delete globalThis.document;
+    delete globalThis.window;
+    delete globalThis.Element;
+    delete globalThis.IntersectionObserver;
+    delete globalThis.requestAnimationFrame;
+    delete globalThis.cancelAnimationFrame;
+  }
+});

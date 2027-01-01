@@ -315,7 +315,7 @@ const WARN = (id) => `
 const OPTION_KEYS = new Set(Object.keys(DEFAULTS));
 
 function checkOptions(options) {
-  if (options === undefined) return {};
+  if (options === undefined) options = {};
   const proto = options !== null && typeof options === "object" ? Object.getPrototypeOf(options) : undefined;
   if (proto !== Object.prototype && proto !== null) {
     throw new TypeError("options must be a plain object");
