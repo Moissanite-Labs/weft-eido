@@ -199,3 +199,19 @@ test("the scene wake list names every path that marks a figure dirty", () => {
   // A new dirty marking is a new wake path. It belongs in the list above.
   assert.equal(loom.match(/s\.dirty = true/g).length, wakes.length);
 });
+
+test("a run of window resize events re-sizes the loom once, and unchanged sizes are not re-allocated", () => {
+  const loom = fs.readFileSync(path.join(siteDir, "assets", "loom.js"), "utf8");
+  // The handler coalesces events into one animation frame.
+  const handler = loom.match(/let resizePending = false;[\s\S]*?\n  \}\);/);
+  assert.ok(handler, "the resize handler keeps a pending flag");
+  assert.match(handler[0], /if \(resizePending\) return;/, "later events in the same frame do no work");
+  assert.match(handler[0], /requestAnimationFrame\(\(\) => \{/, "the re-size runs on the next frame");
+  assert.match(handler[0], /resizePending = false;/, "the flag clears so the next run can schedule");
+  assert.match(handler[0], /sizeMedium\(\); cacheColumns\(\); for \(const s of scenes\) s\.dirty = true; kick\(\);/, "the coalesced work is the old handler body");
+  // Assigning a canvas size resets its bitmap, so the medium is assigned
+  // only when the rounded backing size differs.
+  assert.match(loom, /if \(medium\.width !== w \|\| medium\.height !== h\) \{ medium\.width = w; medium\.height = h; \}/);
+  // The column tables depend on viewport width alone.
+  assert.match(loom, /function cacheColumns\(\) \{\n  if \(S\.vw === columnsVw\) return;/);
+});
