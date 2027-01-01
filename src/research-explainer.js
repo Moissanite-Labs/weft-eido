@@ -438,6 +438,13 @@ export function mountResearchExplainer(root, config) {
     );
   }
   let state = config.initialState;
+  // A browser blocks a real click on a disabled control. It does not
+  // block one marked aria-disabled, which is how a host shows a control
+  // as unavailable while keeping it focusable. The handlers check the
+  // control as it is when the event arrives, so a control disabled at
+  // mount and enabled later works with no remount.
+  const isDisabled = (el) =>
+    el.disabled === true || el.getAttribute?.("aria-disabled") === "true";
   // The controls on the page are the starting values a reader sees. Feed
   // them through the same functions a press or a move uses, before any
   // handler is registered and before the first render, so the state, the
@@ -648,6 +655,9 @@ export function mountResearchExplainer(root, config) {
         // The default is stopped even when the type changed after mount,
         // so a control turned into a submit button still cannot submit.
         event?.preventDefault();
+        // A control that is disabled when the event arrives rests: no
+        // handler call, no state change, no active mark change, no render.
+        if (isDisabled(button)) return;
         state = action(state, root) ?? state;
         render();
       };
@@ -662,6 +672,7 @@ export function mountResearchExplainer(root, config) {
           // the active button and a type changed after mount still cannot
           // submit or reset.
           event?.preventDefault();
+          if (isDisabled(button)) return;
           if (button.classList.contains("is-active") && button.getAttribute("aria-pressed") === "true") return;
           state = config.segment?.(state, name, button.dataset.segment, root) ?? state;
           for (const sibling of group.querySelectorAll("button[data-segment]")) {
@@ -676,7 +687,6 @@ export function mountResearchExplainer(root, config) {
         disposers.push(() => button.removeEventListener("click", onClick));
       }
     }
-
 
     for (const input of rangeInputs) {
       const name = input.dataset.range;
@@ -702,6 +712,7 @@ export function mountResearchExplainer(root, config) {
       // caller. The last landed value moves only after a call that succeeds.
       let landed = input.value;
       const onInput = () => {
+        if (isDisabled(input)) return;
         try {
           state = config.range?.(state, name, Number(input.value), root) ?? state;
         } catch (error) {
