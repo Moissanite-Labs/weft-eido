@@ -153,12 +153,19 @@ export function mountSimplexPad(container, options) {
     });
     svg.setAttribute("aria-valuetext", labels.map((l, i) => `${l} ${Math.round(current[i] * 100)}%`).join(", "));
   };
-  let destroyed = false;
-  const set = (w, emit = true) => {
+let destroyed = false;
+  const set = (w, emit = true, rest = true) => {
     if (destroyed) return;
     checkWeights(w);
     if (w.length !== 3) throw new RangeError("weights must have exactly three entries");
-    current = projectToSimplex(w);
+    const next = projectToSimplex(w);
+    // A drag outside a vertex, an arrow key into a boundary, and a preset
+    // button for the blend already shown all land on the current weights.
+    // Drawing and emitting again would only repeat the same state, so those
+    // calls rest. A press is intentional and never rests: it repaints and
+    // notifies even when it lands on the blend already shown.
+    if (rest && next.every((x, i) => x === current[i])) return;
+    current = next;
     draw();
     // onChange is a notice, not a gate: a throw from it must not report a
     // move that already happened as a move that failed.
@@ -178,7 +185,9 @@ export function mountSimplexPad(container, options) {
     if (!p) return;
     dragging = true;
     svg.setPointerCapture(ev.pointerId);
-    set(weightsAt(p, A, B, C));
+    // A press says "this blend" even when it is the blend already shown, so
+    // it does not rest the way a move or a key into the same state does.
+    set(weightsAt(p, A, B, C), true, false);
   });
   svg.addEventListener("pointermove", (ev) => {
     if (!dragging) return;

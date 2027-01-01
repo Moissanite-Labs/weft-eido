@@ -5,7 +5,11 @@
    nothing here is positioned out of flow: the medium is the only fixed layer,
    and loom.js owns it. */
 
-@view-transition { navigation: auto; }
+/* Page changes animate only for readers who have not asked for reduced
+   motion. The reduced-motion class theme.js sets cannot reach this rule. */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+}
 
 /* The tide palette. Colour is set in OKLCH so equal steps look equal, and
    everything turns with one number, --eco-hue (the crest). The trough sits
@@ -120,6 +124,7 @@ hr { border: 0; block-size: var(--hair); background: var(--line); margin: 0; }
 .visually-hidden { clip-path: inset(50%); block-size: var(--hair); inline-size: var(--hair); overflow: hidden; white-space: nowrap; }
 .skip { clip-path: inset(50%); block-size: var(--hair); overflow: hidden; display: block; }
 .skip:focus { clip-path: none; block-size: auto; padding: 0.5rem 0.75rem; background: var(--ink); color: var(--bg); }
+main#main:focus { outline: none; }
 
 /* ---------- The thread: one line of navigation ---------- */
 .weft-nav {
@@ -128,12 +133,12 @@ hr { border: 0; block-size: var(--hair); background: var(--line); margin: 0; }
   padding-block: clamp(0.9rem, 2.4vh, 1.5rem) 0;
   font: 500 0.88rem/1.4 var(--font-body); letter-spacing: 0.02em;
 }
-.weft-nav a { color: var(--muted); text-decoration: none; padding-block: 0.35rem; }
+.weft-nav a { color: var(--muted); text-decoration: none; padding-block: 0.35rem; display: inline-flex; align-items: center; min-block-size: 2.75rem; }
 .weft-nav a:hover { color: var(--ink); text-decoration: underline wavy var(--accent) var(--hair); text-underline-offset: 0.4em; }
 .weft-nav a[aria-current] { color: var(--ink); text-decoration: underline var(--accent) 0.1rem; text-underline-offset: 0.5em; }
 .weft-nav .mark { margin-inline-end: auto; display: inline-flex; align-items: center; gap: 0.55rem; color: var(--ink); font: 700 1.08rem var(--font-display); letter-spacing: 0; }
 .weft-nav .mark svg { inline-size: 1.45rem; block-size: 1.45rem; color: var(--accent); }
-.weft-nav .theme { font: 500 0.82rem var(--font-mono); color: var(--muted); background: none; border: 0; padding: 0.35rem 0; cursor: pointer; }
+.weft-nav .theme { font: 500 0.82rem var(--font-mono); color: var(--muted); background: none; border: 0; padding: 0.35rem 0; cursor: pointer; display: inline-flex; align-items: center; min-block-size: 2.75rem; }
 .weft-nav .theme::before { content: "◐ "; color: var(--accent); }
 .weft-nav .theme:hover { color: var(--ink); }
 
@@ -178,7 +183,7 @@ main p, main li { max-inline-size: var(--measure); }
 .controls { display: flex; flex-wrap: wrap; gap: 0.5rem 0.6rem; align-items: center; }
 .btn, .chip {
   display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem;
-  min-block-size: 2.5rem; padding-inline: 1rem;
+  min-block-size: 2.75rem; padding-inline: 1rem;
   font: 600 0.9rem var(--font-body); color: var(--ink-2); text-decoration: none; cursor: pointer;
   background: transparent; border: 0; border-radius: 99rem;
   box-shadow: inset 0 0 0 var(--hair) var(--line-2);
@@ -186,12 +191,12 @@ main p, main li { max-inline-size: var(--measure); }
 }
 .btn:hover, .chip:hover { color: var(--ink); box-shadow: inset 0 0 0 var(--hair) var(--accent); }
 .btn[aria-pressed="true"], .chip[aria-pressed="true"], .btn-primary { color: var(--ink); background: var(--wash); box-shadow: inset 0 0 0 var(--hair) var(--accent); }
-.btn.small, .chip { min-block-size: 2.1rem; padding-inline: 0.8rem; font-size: 0.84rem; }
+.btn.small, .chip { padding-inline: 0.8rem; font-size: 0.84rem; }
 .chip { font-family: var(--font-mono); font-weight: 500; }
 html.reduced-motion :is(.btn, .chip) { transition: none; }
 .field { display: grid; grid-template-columns: minmax(7rem, auto) minmax(0, 1fr) auto; gap: 0.8rem; align-items: center; font-size: 0.88rem; color: var(--muted); max-inline-size: 40rem; }
 .field.text { grid-template-columns: minmax(0, 1fr); }
-input[type="range"] { inline-size: 100%; min-block-size: 1.75rem; accent-color: var(--accent); background: transparent; }
+input[type="range"] { inline-size: 100%; min-block-size: 2.75rem; accent-color: var(--accent); background: transparent; }
 .field output, output.val { font: 600 0.86rem var(--font-mono); color: var(--ink); min-inline-size: 5ch; text-align: end; font-variant-numeric: tabular-nums; }
 input[type="text"], textarea { inline-size: 100%; min-block-size: 2.6rem; padding: 0.5rem 0.75rem; font: 0.95rem var(--font-mono); color: var(--code-ink); background: var(--code-bg); border: 0; border-block-end: var(--hair) solid var(--line-2); border-radius: 0; }
 .readout { font: 0.8rem/1.6 var(--font-mono); color: var(--muted); overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -204,7 +209,7 @@ meter { block-size: 0.75rem; accent-color: var(--accent); }
 .codeblock pre { margin: 0; padding: 0.85rem 0.9rem; overflow: auto; max-inline-size: 100%; color: var(--code-ink); line-height: 1.5; tab-size: 2; }
 .codeblock pre:focus-visible { outline-offset: -0.125rem; }
 .codeblock.tall pre { max-block-size: 26rem; }
-.copy { flex: none; min-block-size: 1.9rem; padding-inline: 0.7rem; border: 0; border-radius: 99rem; background: transparent; box-shadow: inset 0 0 0 var(--hair) var(--line-2); color: var(--ink-2); font: 600 0.76rem var(--font-body); cursor: pointer; }
+.copy { flex: none; min-block-size: 2.75rem; padding-inline: 0.7rem; border: 0; border-radius: 99rem; background: transparent; box-shadow: inset 0 0 0 var(--hair) var(--line-2); color: var(--ink-2); font: 600 0.76rem var(--font-body); cursor: pointer; }
 .copy:hover { color: var(--ink); box-shadow: inset 0 0 0 var(--hair) var(--accent); }
 .copy[data-state="copied"] { color: var(--ok); box-shadow: inset 0 0 0 var(--hair) var(--ok); }
 .filelist { list-style: none; padding: 0; display: grid; gap: 0.5rem; }
@@ -281,7 +286,7 @@ html.reduced-motion .preview { transition: none; }
 .research-demo { display: grid; gap: 0.9rem; }
 .research-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 .segmented { display: inline-flex; gap: 0.15rem; padding: 0.2rem; border-radius: 99rem; box-shadow: inset 0 0 0 var(--hair) var(--line-2); }
-.segmented button { border: 0; border-radius: 99rem; padding: 0.45rem 0.8rem; color: var(--muted); background: transparent; font: 600 0.82rem var(--font-body); cursor: pointer; }
+.segmented button { border: 0; border-radius: 99rem; padding: 0.45rem 0.8rem; min-block-size: 2.75rem; color: var(--muted); background: transparent; font: 600 0.82rem var(--font-body); cursor: pointer; }
 .segmented button.is-active { background: var(--wash); color: var(--ink); }
 .kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: 0.4rem 1.6rem; }
 .kpi { min-inline-size: 0; padding-block: 0.4rem; box-shadow: inset 0 calc(-1 * var(--hair)) var(--line); }
@@ -330,6 +335,12 @@ html.loom-unfold [data-u="front"] {
   -webkit-mask-image: radial-gradient(circle at var(--ux, 0) var(--uy, 0), #000 calc(var(--ur, 0rem) - var(--uw, 4rem)), transparent var(--ur, 0rem));
   mask-image: radial-gradient(circle at var(--ux, 0) var(--uy, 0), #000 calc(var(--ur, 0rem) - var(--uw, 4rem)), transparent var(--ur, 0rem));
 }
+/* Print shows every block, script or no script. The beforeprint listener
+   covers the live page. This covers a print started before the loom boots. */
+@media print {
+  html.loom-pending main#main { opacity: 1; }
+  html.loom-unfold [data-u] { opacity: 1; -webkit-mask-image: none; mask-image: none; }
+}
 
 /* Shared properties the module CSS (reading-weave.css, condense.css) reads.
    html:root[data-theme] outranks the modules' own light and dark defaults. */
@@ -347,3 +358,94 @@ html:root[data-theme] {
 /* Condensing state hooks (src/condense.js). */
 .cx-editing { user-select: none; }
 html.cx-wandering { pointer-events: auto; }
+
+/* More contrast, when the reader asks for it: muted text, hairlines,
+   links, and the focus colour step up in both themes. The palette
+   tokens carry the change, so every rule that reads them follows. */
+@media (prefers-contrast: more) {
+  :root {
+    --muted: oklch(0.82 0.02 var(--h-ink));
+    --line: oklch(0.965 0.012 var(--h-ink) / 0.35);
+    --line-2: oklch(0.965 0.012 var(--h-ink) / 0.55);
+    --code-line: oklch(0.965 0.012 var(--h-ink) / 0.35);
+  }
+  :root[data-theme="light"] {
+    --muted: oklch(0.38 0.035 var(--h-ink));
+    --line: oklch(0.245 0.045 var(--h-ink) / 0.4);
+    --line-2: oklch(0.245 0.045 var(--h-ink) / 0.6);
+    --accent: oklch(0.42 0.12 var(--h-crest));
+    --link: oklch(0.38 0.11 var(--h-crest));
+    --code-line: oklch(0.245 0.045 var(--h-ink) / 0.4);
+  }
+  a {
+    text-decoration-color: currentColor;
+    text-decoration-thickness: calc(2 * var(--hair));
+  }
+}
+
+/* Forced colours: the browser drops box shadows and replaces author
+   colours with the reader's palette, so the pill edges, the pressed
+   state, and the hairline separators drawn as shadows above would
+   vanish. Restate them with real borders in system colours. */
+@media (forced-colors: active) {
+  .btn, .chip, .copy, .badge, .segmented, .segmented button {
+    border: var(--hair) solid ButtonText;
+  }
+  /* Selection takes the border, focus keeps the outline. An outline on
+     the selected rule would override :focus-visible above and make a
+     focused selected control look the same as an unfocused one. */
+  .btn[aria-pressed="true"], .chip[aria-pressed="true"], .btn-primary,
+  .segmented button.is-active, .copy[data-state="copied"] {
+    border: calc(2 * var(--hair)) solid Highlight;
+  }
+  :focus-visible {
+    outline: 0.125rem solid Highlight;
+    outline-offset: 0.2rem;
+  }
+  hr { border-block-start: var(--hair) solid CanvasText; background: none; }
+  th, td, .codeblock figcaption, .kpi, .lines a, .coda {
+    border-block-end: var(--hair) solid CanvasText;
+  }
+  .toc, .scrollbox { border-inline-start: var(--hair) solid CanvasText; }
+  .note, .provenance, .lyrics li[data-now] {
+    border-inline-start: 0.15rem solid Highlight;
+  }
+}
+
+/* Print: paper gets the light palette, whatever theme is on screen.
+   Browsers drop page backgrounds by default, so dark-theme ink would
+   print near-white on white. Values match :root[data-theme="light"]. */
+@media print {
+  :root {
+    --bg: oklch(0.972 0.014 var(--h-node));
+    --bg-2: oklch(0.945 0.016 var(--h-node));
+    --surface: oklch(0.99 0.008 var(--h-node));
+    --surface-2: oklch(0.955 0.014 var(--h-node));
+    --ink: oklch(0.245 0.045 var(--h-ink));
+    --ink-2: oklch(0.36 0.04 var(--h-ink));
+    --muted: oklch(0.5 0.03 var(--h-ink));
+    --line: oklch(0.245 0.045 var(--h-ink) / 0.13);
+    --line-2: oklch(0.245 0.045 var(--h-ink) / 0.28);
+    --accent: oklch(0.54 0.12 var(--h-crest));
+    --accent-strong: oklch(0.42 0.1 var(--h-crest));
+    --accent-2: oklch(0.58 0.145 var(--h-trough));
+    --accent-3: oklch(0.52 0.1 var(--h-node));
+    --wash: oklch(0.54 0.12 var(--h-crest) / 0.1);
+    --link: oklch(0.47 0.11 var(--h-crest));
+    --code-bg: oklch(0.94 0.016 var(--h-node) / 0.85);
+    --code-line: oklch(0.245 0.045 var(--h-ink) / 0.12);
+    --code-ink: oklch(0.36 0.07 var(--h-crest));
+    --ok: oklch(0.48 0.1 calc(var(--eco-hue) - 48));
+    --alert: oklch(0.5 0.14 var(--h-trough));
+    --alert-soft: oklch(0.58 0.145 var(--h-trough) / 0.08);
+    --alert-line: oklch(0.58 0.145 var(--h-trough) / 0.45);
+    --gold-flat: oklch(0.52 0.1 var(--h-node));
+    color-scheme: light;
+  }
+  body { background: #fff; }
+  .skip, .weft-nav, .controls, button, input { display: none !important; }
+  /* The loom medium carries an inline display, so this needs !important. */
+  .medium { display: none !important; }
+  h1, h2, h3, canvas, svg { break-inside: avoid; }
+  h1, h2, h3 { break-after: avoid; }
+}

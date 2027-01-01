@@ -92,7 +92,8 @@ test("every page links the shared theme and loads without a missing asset", () =
   for (const f of htmlFiles) {
     const tags = htmlTags(fs.readFileSync(f, "utf8"));
     assert.ok(tags.some((t) => t.name === "title" && t.text.trim()), `${f} needs a title`);
-    assert.ok(tags.some((t) => t.name === "main" && t.attrs.get("id") === "main"), `${f} needs a main landmark`);
+    assert.ok(tags.some((t) => t.name === "main" && t.attrs.get("id") === "main" && t.attrs.get("tabindex") === "-1"),
+      `${f} needs a main landmark the skip link can land focus on`); // #103
     assert.ok(tags.some((t) => t.name === "link" && /(?:^|\/)assets\/site\.css$/.test((t.attrs.get("href") || "").split(/[?#]/)[0])), `${f} needs the site stylesheet`);
   }
 });
@@ -198,4 +199,227 @@ test("the scene wake list names every path that marks a figure dirty", () => {
   }
   // A new dirty marking is a new wake path. It belongs in the list above.
   assert.equal(loom.match(/s\.dirty = true/g).length, wakes.length);
+});
+
+test("a run of window resize events re-sizes the loom once, and unchanged sizes are not re-allocated", () => {
+  const loom = fs.readFileSync(path.join(siteDir, "assets", "loom.js"), "utf8");
+  // The handler coalesces events into one animation frame.
+  const handler = loom.match(/let resizePending = false;[\s\S]*?\n  \}\);/);
+  assert.ok(handler, "the resize handler keeps a pending flag");
+  assert.match(handler[0], /if \(resizePending\) return;/, "later events in the same frame do no work");
+  assert.match(handler[0], /requestAnimationFrame\(\(\) => \{/, "the re-size runs on the next frame");
+  assert.match(handler[0], /resizePending = false;/, "the flag clears so the next run can schedule");
+  assert.match(handler[0], /sizeMedium\(\); cacheColumns\(\); for \(const s of scenes\) s\.dirty = true; kick\(\);/, "the coalesced work is the old handler body");
+  // Assigning a canvas size resets its bitmap, so the medium is assigned
+  // only when the rounded backing size differs.
+  assert.match(loom, /if \(medium\.width !== w \|\| medium\.height !== h\) \{ medium\.width = w; medium\.height = h; \}/);
+  // The column tables depend on viewport width alone.
+  assert.match(loom, /function cacheColumns\(\) \{\n  if \(S\.vw === columnsVw\) return;/);
+});
+
+test("view transitions stay off under reduced motion", () => {
+  const css = fs.readFileSync(path.join(siteDir, "assets", "site.css"), "utf8");
+  const live = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const rules = [...live.matchAll(/@view-transition\b/g)];
+  assert.ok(rules.length >= 1, "site.css should opt into view transitions");
+  const guarded = live.match(/@media\s*\(prefers-reduced-motion:\s*no-preference\)\s*\{\s*@view-transition\s*\{[^}]*\}\s*\}/g) || [];
+  assert.equal(guarded.length, rules.length, "every @view-transition rule needs a no-preference guard");
+});
+
+test("print uses the light palette and hides screen chrome", () => {
+  const css = fs.readFileSync(path.join(siteDir, "assets", "site.css"), "utf8");
+  const print = css.match(/@media print \{([\s\S]*)\}\s*$/);
+  assert.ok(print, "site.css carries a print block");
+  // Dark-theme ink is near-white and browsers drop backgrounds in print,
+  // so the print block must restate the light ink and ground values.
+  assert.match(print[1], /--ink:\s*oklch\(0\.245 /, "print ink is the light value");
+  assert.match(print[1], /--bg:\s*oklch\(0\.972 /, "print ground is the light value");
+  assert.match(print[1], /color-scheme:\s*light/, "print colour scheme is light");
+  for (const sel of [".skip", ".weft-nav", ".controls", "button", "input", ".medium"]) {
+    assert.ok(print[1].includes(sel), `print hides ${sel}`);
+  }
+});
+
+test("forced colours keep control edges and pressed state", () => {
+  const css = fs.readFileSync(path.join(siteDir, "assets", "site.css"), "utf8");
+  const forced = css.match(/@media \(forced-colors: active\) \{([\s\S]*?)\n\}/);
+  assert.ok(forced, "site.css carries a forced-colours block");
+  // Forced colours mode drops box shadows, and the pill edge is an inset
+  // shadow, so controls need a real border in a system colour.
+  assert.match(forced[1], /\.btn[^}]*border: var\(--hair\) solid ButtonText/, "controls keep an edge");
+  // Pressed state is background and shadow colour only outside this block.
+  assert.match(forced[1], /aria-pressed="true"[^}]*border: calc\(2 \* var\(--hair\)\) solid Highlight/, "pressed state stays visible");
+  // Selection must not take the outline, or a focused selected control
+  // looks the same as an unfocused one. Focus keeps its outer outline.
+  assert.doesNotMatch(forced[1], /aria-pressed="true"[^}]*outline/, "selected rule leaves the outline to focus");
+  assert.match(forced[1], /:focus-visible \{[^}]*outline: 0\.125rem solid Highlight;[^}]*outline-offset: 0\.2rem/, "focus keeps a distinct outer outline");
+  assert.match(forced[1], /\.segmented button\.is-active/, "active segmented button stays visible");
+  assert.match(forced[1], /th, td[^}]*border-block-end: var\(--hair\) solid CanvasText/, "table rows keep a line");
+});
+
+test("more contrast strengthens muted text, lines, and links", () => {
+  const css = fs.readFileSync(path.join(siteDir, "assets", "site.css"), "utf8");
+  const block = css.match(/@media \(prefers-contrast: more\) \{([\s\S]*?)\n\}/);
+  assert.ok(block, "site.css carries a prefers-contrast block");
+  // Both themes need their own values: dark muted steps up in lightness,
+  // light muted steps down, and the light hairlines gain opacity.
+  assert.match(block[1], /--muted:\s*oklch\(0\.82 /, "dark muted steps up");
+  assert.match(block[1], /:root\[data-theme="light"\][^}]*--muted:\s*oklch\(0\.38 /, "light muted steps down");
+  assert.match(block[1], /--line:\s*oklch\(0\.245 0\.045 var\(--h-ink\) \/ 0\.4\)/, "light hairlines gain opacity");
+  assert.match(block[1], /a \{[^}]*text-decoration-color: currentColor/, "link underlines take the link colour");
+});
+
+test("the browser bar follows the resolved theme", () => {
+  // Every page states the dark ground, which is also the no-script theme,
+  // and loads theme.js after the tag so it can correct the tag pre-paint.
+  for (const f of htmlFiles) {
+    const html = fs.readFileSync(f, "utf8");
+    const tag = html.indexOf('<meta name="theme-color" content="#070f19">');
+    assert.ok(tag >= 0, `${path.relative(repo, f)} states the dark theme colour`);
+    assert.ok(tag < html.indexOf("assets/theme.js"), `${path.relative(repo, f)} states it before theme.js`);
+  }
+  // Both scripts write the same pair, so a stored choice that disagrees
+  // with the system still gets the bar that matches the page.
+  for (const name of ["theme.js", "loom.js"]) {
+    const js = fs.readFileSync(path.join(siteDir, "assets", name), "utf8");
+    assert.match(js, /meta\[name="theme-color"\]/, `${name} finds the tag`);
+    assert.ok(js.includes('"#faf5eb"'), `${name} writes the light ground`);
+    assert.ok(js.includes('"#070f19"'), `${name} writes the dark ground`);
+  }
+});
+
+test("sliders state the printed value, not the raw number", () => {
+  // Every range input except the seek bars has an output a script can
+  // find, by for or by data-range-output. The seek bars carry data-seek
+  // and no output.
+  let labelled = 0;
+  for (const f of htmlFiles) {
+    const html = fs.readFileSync(f, "utf8");
+    for (const m of html.matchAll(/<input[^>]*type="range"[^>]*>/g)) {
+      const tag = m[0];
+      if (tag.includes("data-seek")) continue;
+      const id = tag.match(/\bid="([^"]+)"/)?.[1];
+      const range = tag.match(/\bdata-range="([^"]+)"/)?.[1];
+      const found = (id && new RegExp(`<output[^>]*\\bfor="${id}"`).test(html))
+        || (range && html.includes(`data-range-output="${range}"`));
+      assert.ok(found, `${path.relative(repo, f)}: slider ${id || range} has a findable output`);
+      labelled += 1;
+    }
+  }
+  assert.equal(labelled, 15, "15 labelled sliders carry an output");
+  // loom.js copies the output text into aria-valuetext and keeps copying
+  // it when a page script rewrites the output.
+  const js = fs.readFileSync(path.join(siteDir, "assets", "loom.js"), "utf8");
+  assert.match(js, /output\[for=/, "loom finds outputs by for");
+  assert.match(js, /output\[data-range-output=/, "loom finds explainer outputs");
+  assert.match(js, /setAttribute\("aria-valuetext"/, "loom states the printed value");
+  assert.match(js, /removeAttribute\("aria-valuetext"\)/, "an empty output states nothing extra");
+  assert.match(js, /new MutationObserver\(sync\)/, "later output writes follow");
+  assert.match(js, /\n  initRangeText\(\);/, "the sync runs at boot");
+});
+
+test("the probe figures move from the keyboard", () => {
+  // The roughness and tongues probes have no slider, so the canvas itself
+  // takes focus and the arrow keys move the same probe the pointer sets.
+  const html = fs.readFileSync(path.join(siteDir, "causal-harmonic", "index.html"), "utf8");
+  for (const id of ["rough-stage", "tongue-stage"]) {
+    const tag = html.match(new RegExp(`<canvas[^>]*id="${id}"[^>]*>`))?.[0] || "";
+    assert.match(tag, /tabindex="0"/, `${id} takes keyboard focus`);
+    assert.match(tag, /arrow keys to move the probe/, `${id} label says how to move the probe`);
+  }
+  const js = fs.readFileSync(path.join(siteDir, "assets", "harmonic.js"), "utf8");
+  assert.equal((js.match(/canvas\.addEventListener\("keydown"/g) || []).length, 2, "both probes handle keys");
+  assert.match(js, /probe \?\? 1\.5/, "roughness keys start from the resting probe");
+  assert.match(js, /ArrowUp: \[0, step\]/, "tongues keys move coupling as well as drive");
+  assert.match(js, /ev\.shiftKey \? 0\.1 : 0\.01/, "shift takes the coarse step");
+});
+
+test("controls a hand aims at floor at 2.75rem tall", () => {
+  // 2.75rem is 44 pixels at the default root size. Every button class,
+  // the nav links, and the sliders carry that floor, and no smaller
+  // floor returns for them. The .preview .chip demo rule is not a
+  // control on a static page and keeps its own size.
+  const css = fs.readFileSync(path.join(siteDir, "assets", "site.css"), "utf8");
+  for (const sel of [".weft-nav a", ".weft-nav .theme", ".btn, .chip", ".copy", ".segmented button"]) {
+    const esc = sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    assert.match(css, new RegExp(`${esc} \\{[^}]*min-block-size: 2\\.75rem`), `${sel} floors at 2.75rem`);
+  }
+  assert.match(css, /input\[type="range"\] \{[^}]*min-block-size: 2\.75rem/, "sliders floor at 2.75rem");
+  assert.doesNotMatch(css, /\.btn\.small, \.chip \{[^}]*min-block-size/, "small buttons keep the shared floor");
+  for (const small of ["2.5rem", "2.1rem", "1.9rem", "1.75rem"]) {
+    assert.ok(!css.includes(`min-block-size: ${small}`), `no ${small} floor returns`);
+  }
+});
+
+test("a labelled control answers to the word it shows", () => {
+  // WCAG 2.5.3, Label in Name: where a control shows text and carries an
+  // aria-label, the name contains that text, so voice control can say
+  // the visible words. The theme button showed "auto" while its name
+  // said "Theme: system", and no spoken "auto" could reach it.
+  let labelled = 0;
+  for (const f of htmlFiles) {
+    const html = fs.readFileSync(f, "utf8");
+    for (const m of html.matchAll(/<(button|a)\b([^>]*)>(.*?)<\/\1>/gs)) {
+      const label = m[2].match(/aria-label="([^"]*)"/)?.[1];
+      if (!label) continue;
+      labelled++;
+      const shown = m[3].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+      if (!shown) continue;
+      assert.ok(
+        label.toLowerCase().includes(shown.toLowerCase()),
+        `${path.relative(repo, f)}: name "${label}" contains shown text "${shown}"`,
+      );
+      if (m[2].includes("data-theme-toggle")) {
+        assert.ok(label.toLowerCase().startsWith(shown.toLowerCase()), `${path.relative(repo, f)}: theme name starts with "${shown}"`);
+      }
+    }
+  }
+  assert.equal(labelled, 36, "17 theme buttons, 17 home links, and 2 player buttons carry a label");
+  const js = fs.readFileSync(path.join(siteDir, "assets", "loom.js"), "utf8");
+  assert.match(js, /const shown = pref === "system" \? "auto" : pref;/, "loom names the shown word");
+  assert.match(js, /btn\.textContent = shown;/, "the button shows that word");
+  assert.match(js, /`\$\{shown\} theme\. Activate to change\.`/, "the name starts with that word");
+  assert.ok(!js.includes("Theme: ${pref}"), "the old name does not return");
+});
+
+test("the skip link lands focus on main", () => {
+  // Every page opens with a skip link to #main. A fragment jump scrolls
+  // to a plain <main>, but focus itself needs a focusable target, or
+  // some browser and screen reader pairs leave the reader at the top
+  // and the next Tab walks the nav the link was meant to bypass.
+  // tabindex="-1" takes focus without joining the tab order, and the
+  // container carries no outline of its own: it is a landing place,
+  // not a control, and the next Tab shows where the reader is.
+  let skips = 0;
+  for (const f of htmlFiles) {
+    const html = fs.readFileSync(f, "utf8");
+    assert.match(html, /<a class="skip" href="#main">Skip to content<\/a>/, `${path.relative(repo, f)}: skip link points at main`);
+    assert.match(html, /<main id="main" tabindex="-1">/, `${path.relative(repo, f)}: main takes the focus the skip link sends`);
+    skips++;
+  }
+  assert.equal(skips, 17, "all 17 pages carry the skip link and its target");
+  const css = fs.readFileSync(path.join(siteDir, "assets", "site.css"), "utf8");
+  assert.match(css, /main#main:focus \{ outline: none; \}/, "the landing container draws no outline");
+});
+
+test("each soundtrack player names its track", () => {
+  // The page carries two players: a 2:58 song that loops and a
+  // 5 second kernel render. Both buttons read "Play", so by name
+  // alone the two were one control heard twice. The seek sliders
+  // already tell them apart ("Position in the song", "Position in
+  // the kernel render"). Each button name now starts with the
+  // visible word and carries its track, the script swaps the
+  // leading word on play and pause, and each audio element is
+  // labelled for the native controls a reader gets without script.
+  const html = fs.readFileSync(path.join(siteDir, "causal-harmonic", "soundtrack.html"), "utf8");
+  const buttons = [...html.matchAll(/<button[^>]*data-play[^>]*aria-label="([^"]*)"[^>]*>([^<]*)<\/button>/g)];
+  assert.equal(buttons.length, 2, "both play buttons carry a name");
+  assert.deepEqual(buttons.map((m) => m[1]), ["Play The Paracausal Loom", "Play the kernel render"]);
+  for (const m of buttons) assert.ok(m[1].startsWith(m[2]), `name "${m[1]}" starts with shown text "${m[2]}"`);
+  const audios = [...html.matchAll(/<audio[^>]*aria-label="([^"]*)"/g)].map((m) => m[1]);
+  assert.deepEqual(audios, ["The Paracausal Loom, recorded audio", "Kernel render, recorded audio"]);
+  const js = fs.readFileSync(path.join(siteDir, "assets", "harmonic.js"), "utf8");
+  assert.match(js, /const track = \(btn\.getAttribute\("aria-label"\) \|\| ""\)\.replace\(\/\^Play \/, ""\);/, "the track comes from the markup name");
+  assert.match(js, /nameBtn\("Pause"\); \}\);/, "playing renames the button");
+  assert.match(js, /nameBtn\("Play"\); drive\(null\); paintTime\(\); \};/, "pausing renames it back");
 });

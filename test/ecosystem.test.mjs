@@ -44,7 +44,7 @@ test("the record derives from the places, not a parallel list", () => {
 
 test("site styles obey the causal bans", () => {
   for (const [name, css] of [["site.css", siteCss], ["ecosystem.css", ecoCss]]) {
-    assert.deepEqual(cssViolations(css), [], `${name} breaks a style ban`);
+assert.deepEqual(cssViolations(css), [], `${name} breaks a style ban`);
   }
   assert.match(ecoCss, /aspect-ratio:\s*var\(--ar-w\)/, "field aspect comes from the projection");
   assert.match(js, /ResizeObserver/, "projection is observer-driven");
@@ -109,4 +109,18 @@ test("recorded audio carries its non-commercial licence", () => {
   assert.ok(fs.existsSync(licence), "originals/LICENSE.md is missing");
   assert.match(fs.readFileSync(licence, "utf8"), /CC BY-NC 4\.0/);
   assert.match(fs.readFileSync(path.join(repo, "NOTICE"), "utf8"), /CC BY-NC 4\.0/);
+});
+
+test("pointer handlers guard against the state they already hold", () => {
+  const demos = fs.readFileSync(path.join(siteDir, "assets", "demos.js"), "utf8");
+  assert.match(demos, /if \(i === picked\) return;/, "cell pick returns on a repeat cell");
+  assert.match(demos, /picked = null;\s*\n\s*readout\.textContent/, "cell redraw forgets the pick before resetting the readout");
+  assert.match(js, /let painted = false;/, "ratio setter tracks its first paint");
+  assert.match(js, /if \(painted && next === S\.ratio\) return;/, "ratio setter returns on an unchanged ratio after painting once");
+});
+
+test("the projection write goes through the guarded root writer", () => {
+  assert.match(js, /function setVar\(name, value, digits = 2\)/, "the guarded writer takes a precision, two places by default");
+  assert.match(js, /setVar\("--ar-w", ar, 3\);/, "the projection keeps three places and writes only on change");
+  assert.equal((js.match(/style\.setProperty\(/g) || []).length, 1, "the guarded writer holds the only root variable write");
 });

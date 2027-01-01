@@ -15,6 +15,11 @@
   if (hue != null && isFinite(hue)) root.style.setProperty("--eco-hue", String(((hue % 360) + 360) % 360));
   root.setAttribute("data-theme", light ? "light" : "dark");
   root.setAttribute("data-pref", pref);
+  // The browser bar follows the resolved theme, not the system alone: a
+  // stored choice can disagree with the system. The values are the --bg
+  // grounds at the default hue, and loom.js writes the same pair.
+  var bar = document.querySelector('meta[name="theme-color"]');
+  if (bar) bar.setAttribute("content", light ? "#faf5eb" : "#070f19");
   if (!still && "IntersectionObserver" in window) {
     root.classList.add("loom-pending");
     setTimeout(function () {

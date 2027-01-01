@@ -43,6 +43,7 @@ test("a refused pick leaves aria-pressed as it was", () => {
     attrs: { "aria-pressed": id === "a" ? "true" : "false" },
     handlers: {},
     addEventListener(name, fn) { this.handlers[name] = fn; },
+    getAttribute(name) { return name in this.attrs ? this.attrs[name] : null; },
     setAttribute(name, value) { this.attrs[name] = value; },
   });
   const a = button("a"), b = button("b");
