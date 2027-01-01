@@ -175,3 +175,105 @@ test("a root with no readouts needs no kpis function", () => {
     h.restore();
   }
 });
+
+// The four cases below come from the duplicate-readouts PR (#164). Its
+// original file also parked readouts with no match and expected them to
+// stay frozen; the unmatched-readouts PR (#150), merged ahead of it, now
+// fails those at mount on purpose, so the unmatched halves live in the
+// tests above and these keep the duplicate-target cases, which is what
+// #164 changed.
+test("every data-kpi target with the name updates on render", () => {
+  const first = element({ kpi: "core" });
+  const second = element({ kpi: "core" });
+  const other = element({ kpi: "commits" });
+  const h = harness({ targets: [first, second, other] });
+  try {
+    mountResearchExplainer(h.root, {
+      initialState: {},
+      kpis: () => ({ core: "9", commits: "3" }),
+      render: () => {},
+    });
+    assert.equal(first.textContent, "9");
+    assert.equal(second.textContent, "9");
+    assert.equal(other.textContent, "3");
+  } finally {
+    h.restore();
+  }
+});
+
+test("every data-range-output with the name syncs at mount and on input", () => {
+  const input = element({ range: "radius" });
+  input.type = "range";
+  input.min = "0";
+  input.max = "10";
+  input.value = "1";
+  const first = element({ rangeOutput: "radius" });
+  const second = element({ rangeOutput: "radius" });
+  const h = harness({ outputs: [first, second], ranges: [input] });
+  try {
+    mountResearchExplainer(h.root, {
+      initialState: {},
+      range: (state, name, value) => ({ ...state, [name]: value }),
+      render: () => {},
+    });
+    assert.equal(first.textContent, "1");
+    assert.equal(second.textContent, "1");
+    input.value = "7";
+    input.fire("input");
+    assert.equal(first.textContent, "7");
+    assert.equal(second.textContent, "7");
+  } finally {
+    h.restore();
+  }
+});
+
+test("readout names carrying a quote still match their targets", () => {
+  const input = element({ range: 'ra"dius' });
+  input.type = "range";
+  input.min = "0";
+  input.max = "10";
+  input.value = "2";
+  const output = element({ rangeOutput: 'ra"dius' });
+  const kpi = element({ kpi: 'co"re' });
+  const h = harness({ targets: [kpi], outputs: [output], ranges: [input] });
+  try {
+    mountResearchExplainer(h.root, {
+      initialState: {},
+      range: (state, name, value) => ({ ...state, [name]: value }),
+      kpis: () => ({ 'co"re': "9" }),
+      render: () => {},
+    });
+    assert.equal(kpi.textContent, "9");
+    assert.equal(output.textContent, "2");
+  } finally {
+    h.restore();
+  }
+});
+
+test("single readouts behave as before", () => {
+  const input = element({ range: "radius" });
+  input.type = "range";
+  input.min = "0";
+  input.max = "10";
+  input.value = "4";
+  const output = element({ rangeOutput: "radius" });
+  const kpi = element({ kpi: "core" });
+  const h = harness({ targets: [kpi], outputs: [output], ranges: [input] });
+  try {
+    const handle = mountResearchExplainer(h.root, {
+      initialState: {},
+      range: (state, name, value) => ({ ...state, [name]: value }),
+      kpis: () => ({ core: "9" }),
+      render: () => {},
+    });
+    assert.equal(kpi.textContent, "9");
+    assert.equal(output.textContent, "4");
+    input.value = "6";
+    input.fire("input");
+    assert.equal(handle.getState().radius, 6);
+    assert.equal(output.textContent, "6");
+    handle.destroy();
+  } finally {
+    h.restore();
+  }
+});
