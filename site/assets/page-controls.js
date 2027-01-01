@@ -55,12 +55,14 @@ export function runSteps(steps) {
 }
 
 /**
- * Buttons that act as one choice. The pick runs first. Only a pick that
- * does not return false moves `aria-pressed`, so a refused value leaves
- * the accessibility tree and the stored choice as they were.
+ * Buttons that act as one choice. A click on the button already pressed
+ * changes nothing and runs nothing. Otherwise the pick runs first. Only a
+ * pick that does not return false moves `aria-pressed`, so a refused value
+ * leaves the accessibility tree and the stored choice as they were.
  */
 export function pressable(buttons, onPick) {
   for (const b of buttons) b.addEventListener("click", () => {
+    if (b.getAttribute("aria-pressed") === "true") return; // already the choice: a repeat click changes nothing
     if (onPick(b) === false) return;
     for (const o of buttons) o.setAttribute("aria-pressed", o === b ? "true" : "false");
   });

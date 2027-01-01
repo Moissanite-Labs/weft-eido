@@ -607,6 +607,9 @@ export function setupReadingWeave(options = {}) {
   sizeOverlay();
   listen(ownerWin, "resize", sizeOverlay);
 
+  /* ---- Loop state, declared before the panel so setOff can rest or wake it ---- */
+  let last = 0, raf = 0, dead = false, reported = -1;
+
   /* ---- The reading panel ---- */
   const store = {
     get: (k) => { if (o.storage === false) return null; try { return ownerWin.localStorage.getItem(`${o.storage}-${k}`); } catch { return null; } },
@@ -694,6 +697,7 @@ export function setupReadingWeave(options = {}) {
         closePop();
       }
       update();
+      if (v) stopLoop(); else wakeLoop();
     };
 
     $(".attn-help").addEventListener("click", () => openPop("help"));
@@ -744,13 +748,13 @@ export function setupReadingWeave(options = {}) {
         if (!want && popKind === "warn") closePop();
       }
       if (debug) {
-        dbg.textContent = [
+        change("debug", [
           `restless ${restless.toFixed(2)}${pinned !== null ? " (pinned)" : ""}`,
           `scroll   ${Math.round(scroll.v)} px/s`,
           `cursor   speed ${cur.speed.toFixed(2)} jolt ${cur.jolt.toFixed(2)}`,
           `words    read ${stats.readWords}, skipped ${stats.skippedWords}`,
           `jumps ${stats.jumps}, flips ${stats.flips}, waves ${waves.length}`,
-        ].join("\n");
+        ].join("\n"), (v) => { dbg.textContent = v; });
       }
     }
     setMin(minimised);
@@ -759,13 +763,26 @@ export function setupReadingWeave(options = {}) {
   })();
 
   /* ---- The loop ---- */
-  let last = 0, raf = 0, dead = false, reported = -1;
+  // While the effects are off the loop rests: no frame is scheduled at all.
+  // Switching back on wakes it, starting with an ordinary frame step so the
+  // time spent off is not credited as reading.
+  function stopLoop() {
+    cancelAnimationFrame(raf);
+    raf = 0;
+    last = 0;
+  }
+  function wakeLoop() {
+    if (dead || off || raf) return;
+    last = 0;
+    raf = requestAnimationFrame(frame);
+  }
   function frame(t) {
-    if (dead) return;
+    raf = 0;
+    if (dead || off) return;
     const dt = last ? Math.min(0.05, (t - last) / 1000) : 0;
     last = t;
     if (dt) step(dt);
-    raf = requestAnimationFrame(frame);
+    if (!dead && !off) raf = requestAnimationFrame(frame);
   }
 
   function step(dt) {
@@ -938,7 +955,7 @@ export function setupReadingWeave(options = {}) {
   const onReduced = () => { if (reducedMotion.matches) still(); };
   reducedMotion.addEventListener("change", onReduced);
   cleanups.push(() => reducedMotion.removeEventListener("change", onReduced));
-  raf = requestAnimationFrame(frame);
+  wakeLoop();
 
   const handle = {
     blocks: blocks.map((b) => b.el),

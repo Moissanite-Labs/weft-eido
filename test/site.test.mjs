@@ -199,3 +199,120 @@ test("the scene wake list names every path that marks a figure dirty", () => {
   // A new dirty marking is a new wake path. It belongs in the list above.
   assert.equal(loom.match(/s\.dirty = true/g).length, wakes.length);
 });
+
+test("a run of window resize events re-sizes the loom once, and unchanged sizes are not re-allocated", () => {
+  const loom = fs.readFileSync(path.join(siteDir, "assets", "loom.js"), "utf8");
+  // The handler coalesces events into one animation frame.
+  const handler = loom.match(/let resizePending = false;[\s\S]*?\n  \}\);/);
+  assert.ok(handler, "the resize handler keeps a pending flag");
+  assert.match(handler[0], /if \(resizePending\) return;/, "later events in the same frame do no work");
+  assert.match(handler[0], /requestAnimationFrame\(\(\) => \{/, "the re-size runs on the next frame");
+  assert.match(handler[0], /resizePending = false;/, "the flag clears so the next run can schedule");
+  assert.match(handler[0], /sizeMedium\(\); cacheColumns\(\); for \(const s of scenes\) s\.dirty = true; kick\(\);/, "the coalesced work is the old handler body");
+  // Assigning a canvas size resets its bitmap, so the medium is assigned
+  // only when the rounded backing size differs.
+  assert.match(loom, /if \(medium\.width !== w \|\| medium\.height !== h\) \{ medium\.width = w; medium\.height = h; \}/);
+  // The column tables depend on viewport width alone.
+  assert.match(loom, /function cacheColumns\(\) \{\n  if \(S\.vw === columnsVw\) return;/);
+});
+
+test("view transitions stay off under reduced motion", () => {
+  const css = fs.readFileSync(path.join(siteDir, "assets", "site.css"), "utf8");
+  const live = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const rules = [...live.matchAll(/@view-transition\b/g)];
+  assert.ok(rules.length >= 1, "site.css should opt into view transitions");
+  const guarded = live.match(/@media\s*\(prefers-reduced-motion:\s*no-preference\)\s*\{\s*@view-transition\s*\{[^}]*\}\s*\}/g) || [];
+  assert.equal(guarded.length, rules.length, "every @view-transition rule needs a no-preference guard");
+});
+
+test("print uses the light palette and hides screen chrome", () => {
+  const css = fs.readFileSync(path.join(siteDir, "assets", "site.css"), "utf8");
+  const print = css.match(/@media print \{([\s\S]*)\}\s*$/);
+  assert.ok(print, "site.css carries a print block");
+  // Dark-theme ink is near-white and browsers drop backgrounds in print,
+  // so the print block must restate the light ink and ground values.
+  assert.match(print[1], /--ink:\s*oklch\(0\.245 /, "print ink is the light value");
+  assert.match(print[1], /--bg:\s*oklch\(0\.972 /, "print ground is the light value");
+  assert.match(print[1], /color-scheme:\s*light/, "print colour scheme is light");
+  for (const sel of [".skip", ".weft-nav", ".controls", "button", "input", ".medium"]) {
+    assert.ok(print[1].includes(sel), `print hides ${sel}`);
+  }
+});
+
+test("forced colours keep control edges and pressed state", () => {
+  const css = fs.readFileSync(path.join(siteDir, "assets", "site.css"), "utf8");
+  const forced = css.match(/@media \(forced-colors: active\) \{([\s\S]*?)\n\}/);
+  assert.ok(forced, "site.css carries a forced-colours block");
+  // Forced colours mode drops box shadows, and the pill edge is an inset
+  // shadow, so controls need a real border in a system colour.
+  assert.match(forced[1], /\.btn[^}]*border: var\(--hair\) solid ButtonText/, "controls keep an edge");
+  // Pressed state is background and shadow colour only outside this block.
+  assert.match(forced[1], /aria-pressed="true"[^}]*border: calc\(2 \* var\(--hair\)\) solid Highlight/, "pressed state stays visible");
+  // Selection must not take the outline, or a focused selected control
+  // looks the same as an unfocused one. Focus keeps its outer outline.
+  assert.doesNotMatch(forced[1], /aria-pressed="true"[^}]*outline/, "selected rule leaves the outline to focus");
+  assert.match(forced[1], /:focus-visible \{[^}]*outline: 0\.125rem solid Highlight;[^}]*outline-offset: 0\.2rem/, "focus keeps a distinct outer outline");
+  assert.match(forced[1], /\.segmented button\.is-active/, "active segmented button stays visible");
+  assert.match(forced[1], /th, td[^}]*border-block-end: var\(--hair\) solid CanvasText/, "table rows keep a line");
+});
+
+test("more contrast strengthens muted text, lines, and links", () => {
+  const css = fs.readFileSync(path.join(siteDir, "assets", "site.css"), "utf8");
+  const block = css.match(/@media \(prefers-contrast: more\) \{([\s\S]*?)\n\}/);
+  assert.ok(block, "site.css carries a prefers-contrast block");
+  // Both themes need their own values: dark muted steps up in lightness,
+  // light muted steps down, and the light hairlines gain opacity.
+  assert.match(block[1], /--muted:\s*oklch\(0\.82 /, "dark muted steps up");
+  assert.match(block[1], /:root\[data-theme="light"\][^}]*--muted:\s*oklch\(0\.38 /, "light muted steps down");
+  assert.match(block[1], /--line:\s*oklch\(0\.245 0\.045 var\(--h-ink\) \/ 0\.4\)/, "light hairlines gain opacity");
+  assert.match(block[1], /a \{[^}]*text-decoration-color: currentColor/, "link underlines take the link colour");
+});
+
+test("the browser bar follows the resolved theme", () => {
+  // Every page states the dark ground, which is also the no-script theme,
+  // and loads theme.js after the tag so it can correct the tag pre-paint.
+  for (const f of htmlFiles) {
+    const html = fs.readFileSync(f, "utf8");
+    const tag = html.indexOf('<meta name="theme-color" content="#070f19">');
+    assert.ok(tag >= 0, `${path.relative(repo, f)} states the dark theme colour`);
+    assert.ok(tag < html.indexOf("assets/theme.js"), `${path.relative(repo, f)} states it before theme.js`);
+  }
+  // Both scripts write the same pair, so a stored choice that disagrees
+  // with the system still gets the bar that matches the page.
+  for (const name of ["theme.js", "loom.js"]) {
+    const js = fs.readFileSync(path.join(siteDir, "assets", name), "utf8");
+    assert.match(js, /meta\[name="theme-color"\]/, `${name} finds the tag`);
+    assert.ok(js.includes('"#faf5eb"'), `${name} writes the light ground`);
+    assert.ok(js.includes('"#070f19"'), `${name} writes the dark ground`);
+  }
+});
+
+test("sliders state the printed value, not the raw number", () => {
+  // Every range input except the seek bars has an output a script can
+  // find, by for or by data-range-output. The seek bars carry data-seek
+  // and no output.
+  let labelled = 0;
+  for (const f of htmlFiles) {
+    const html = fs.readFileSync(f, "utf8");
+    for (const m of html.matchAll(/<input[^>]*type="range"[^>]*>/g)) {
+      const tag = m[0];
+      if (tag.includes("data-seek")) continue;
+      const id = tag.match(/\bid="([^"]+)"/)?.[1];
+      const range = tag.match(/\bdata-range="([^"]+)"/)?.[1];
+      const found = (id && new RegExp(`<output[^>]*\\bfor="${id}"`).test(html))
+        || (range && html.includes(`data-range-output="${range}"`));
+      assert.ok(found, `${path.relative(repo, f)}: slider ${id || range} has a findable output`);
+      labelled += 1;
+    }
+  }
+  assert.equal(labelled, 15, "15 labelled sliders carry an output");
+  // loom.js copies the output text into aria-valuetext and keeps copying
+  // it when a page script rewrites the output.
+  const js = fs.readFileSync(path.join(siteDir, "assets", "loom.js"), "utf8");
+  assert.match(js, /output\[for=/, "loom finds outputs by for");
+  assert.match(js, /output\[data-range-output=/, "loom finds explainer outputs");
+  assert.match(js, /setAttribute\("aria-valuetext"/, "loom states the printed value");
+  assert.match(js, /removeAttribute\("aria-valuetext"\)/, "an empty output states nothing extra");
+  assert.match(js, /new MutationObserver\(sync\)/, "later output writes follow");
+  assert.match(js, /\n  initRangeText\(\);/, "the sync runs at boot");
+});

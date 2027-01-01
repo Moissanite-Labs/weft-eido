@@ -23,6 +23,7 @@ const fmt = (v, d = 2) => (Number.isFinite(v) ? v.toFixed(d) : "—");
 const mono = (px) => `${px}px ui-monospace, "SF Mono", Menlo, monospace`;
 const pressable = (buttons, onPick) => {
   for (const b of buttons) b.addEventListener("click", () => {
+    if (b.getAttribute("aria-pressed") === "true") return; // already the choice: a repeat click changes nothing
     for (const o of buttons) o.setAttribute("aria-pressed", o === b ? "true" : "false");
     onPick(b);
   });
@@ -273,9 +274,10 @@ function initRoughness() {
   };
   pressable([...document.querySelectorAll("[data-timbre]")], (b) => { stretchTarget = Number(b.dataset.timbre); sweepStart = null; handle.invalidate(); });
   const toAlpha = (ev) => { const r = canvas.getBoundingClientRect(); return A0 + clamp01((ev.clientX - r.left - 30) / (r.width - 44)) * (A1 - A0); };
-  canvas.addEventListener("pointermove", (ev) => { probe = toAlpha(ev); handle.invalidate(); });
-  canvas.addEventListener("pointerleave", () => { probe = null; handle.invalidate(); });
-  canvas.addEventListener("pointerdown", (ev) => { probe = toAlpha(ev); handle.invalidate(); });
+  const setProbe = (next) => { if (next === probe) return; probe = next; handle.invalidate(); };
+  canvas.addEventListener("pointermove", (ev) => setProbe(toAlpha(ev)));
+  canvas.addEventListener("pointerleave", () => setProbe(null));
+  canvas.addEventListener("pointerdown", (ev) => setProbe(toAlpha(ev)));
 
   const handle = scene(canvas, {
     frame(ctx, { t, dt, w, h, pal, reduced: still }) {
@@ -454,7 +456,7 @@ function initTongues() {
     const [r, g, b] = pal.voiceRgb(Math.min(6, near.q - 1));
     img.data[k] = r; img.data[k + 1] = g; img.data[k + 2] = b; img.data[k + 3] = Math.round(255 * (near.q === 1 ? 0.38 : 0.3 + 0.62 / Math.sqrt(near.q)));
   };
-  const toProbe = (ev) => { const r = canvas.getBoundingClientRect(); probe = { omega: clamp01((ev.clientX - r.left) / r.width), K: clamp01(1 - (ev.clientY - r.top) / r.height) }; handle.invalidate(); };
+  const toProbe = (ev) => { const r = canvas.getBoundingClientRect(); const next = { omega: clamp01((ev.clientX - r.left) / r.width), K: clamp01(1 - (ev.clientY - r.top) / r.height) }; if (next.omega === probe.omega && next.K === probe.K) return; probe = next; handle.invalidate(); };
   canvas.addEventListener("pointermove", toProbe);
   canvas.addEventListener("pointerdown", toProbe);
   onPalette(() => { done = 0; });
@@ -811,9 +813,16 @@ function initSoundtrack() {
         wave = new Uint8Array(analyser.fftSize);
       } catch (e) { analyser = null; }
     };
+let scrubbing = false, paintedClock = "", paintedWords = "";
     const paintTime = () => {
-      if (time) time.textContent = `${clockText(media.currentTime)} / ${clockText(media.duration)}`;
-      if (seek && Number.isFinite(media.duration)) seek.value = String((media.currentTime / media.duration) * 1000 || 0);
+      const now = clockText(media.currentTime), whole = clockText(media.duration);
+      const label = `${now} / ${whole}`;
+      if (time && label !== paintedClock) { paintedClock = label; time.textContent = label; }
+      if (seek && Number.isFinite(media.duration) && media.duration > 0) {
+        if (!scrubbing) seek.value = String(Math.round((media.currentTime / media.duration) * 1000) || 0);
+        const words = `${now} of ${whole}`;
+        if (words !== paintedWords) { paintedWords = words; seek.setAttribute("aria-valuetext", words); }
+      }
     };
     btn.addEventListener("click", () => {
       for (const other of players) if (other !== host) { const o = other.querySelector("audio"); if (o && !o.paused) o.pause(); }
@@ -823,9 +832,15 @@ function initSoundtrack() {
       const r = btn.getBoundingClientRect(); ripple(r.left + r.width / 2, r.top + r.height / 2, 1);
     });
     media.addEventListener("play", () => { btn.textContent = "Pause"; btn.setAttribute("aria-pressed", "true"); });
-    media.addEventListener("pause", () => { btn.textContent = "Play"; btn.setAttribute("aria-pressed", "false"); drive(null); });
+    const paintStopped = () => { btn.textContent = "Play"; btn.setAttribute("aria-pressed", "false"); drive(null); paintTime(); };
+    media.addEventListener("pause", paintStopped);
+    media.addEventListener("ended", paintStopped);
     media.addEventListener("timeupdate", paintTime);
     media.addEventListener("loadedmetadata", paintTime);
+    seek?.addEventListener("pointerdown", () => { scrubbing = true; });
+    for (const done of ["pointerup", "pointercancel"]) {
+      seek?.addEventListener(done, () => { scrubbing = false; paintTime(); });
+    }
     seek?.addEventListener("input", () => { if (Number.isFinite(media.duration)) media.currentTime = (Number(seek.value) / 1000) * media.duration; });
     // Lyrics follow the song.
     const cues = [...document.querySelectorAll(`[data-cues="${host.id}"] li`)];

@@ -5,7 +5,11 @@
    nothing here is positioned out of flow: the medium is the only fixed layer,
    and loom.js owns it. */
 
-@view-transition { navigation: auto; }
+/* Page changes animate only for readers who have not asked for reduced
+   motion. The reduced-motion class theme.js sets cannot reach this rule. */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+}
 
 /* The tide palette. Colour is set in OKLCH so equal steps look equal, and
    everything turns with one number, --eco-hue (the crest). The trough sits
@@ -330,6 +334,12 @@ html.loom-unfold [data-u="front"] {
   -webkit-mask-image: radial-gradient(circle at var(--ux, 0) var(--uy, 0), #000 calc(var(--ur, 0rem) - var(--uw, 4rem)), transparent var(--ur, 0rem));
   mask-image: radial-gradient(circle at var(--ux, 0) var(--uy, 0), #000 calc(var(--ur, 0rem) - var(--uw, 4rem)), transparent var(--ur, 0rem));
 }
+/* Print shows every block, script or no script. The beforeprint listener
+   covers the live page. This covers a print started before the loom boots. */
+@media print {
+  html.loom-pending main#main { opacity: 1; }
+  html.loom-unfold [data-u] { opacity: 1; -webkit-mask-image: none; mask-image: none; }
+}
 
 /* Shared properties the module CSS (reading-weave.css, condense.css) reads.
    html:root[data-theme] outranks the modules' own light and dark defaults. */
@@ -423,3 +433,94 @@ html.reduced-motion .weave-dialog { animation: none; }
 }
 html.vt-iris::view-transition-old(root) { animation: none; mix-blend-mode: normal; }
 html.vt-iris::view-transition-new(root) { animation: eido-iris 0.78s cubic-bezier(0.22, 0.61, 0.36, 1) both; mix-blend-mode: normal; }
+
+/* More contrast, when the reader asks for it: muted text, hairlines,
+   links, and the focus colour step up in both themes. The palette
+   tokens carry the change, so every rule that reads them follows. */
+@media (prefers-contrast: more) {
+  :root {
+    --muted: oklch(0.82 0.02 var(--h-ink));
+    --line: oklch(0.965 0.012 var(--h-ink) / 0.35);
+    --line-2: oklch(0.965 0.012 var(--h-ink) / 0.55);
+    --code-line: oklch(0.965 0.012 var(--h-ink) / 0.35);
+  }
+  :root[data-theme="light"] {
+    --muted: oklch(0.38 0.035 var(--h-ink));
+    --line: oklch(0.245 0.045 var(--h-ink) / 0.4);
+    --line-2: oklch(0.245 0.045 var(--h-ink) / 0.6);
+    --accent: oklch(0.42 0.12 var(--h-crest));
+    --link: oklch(0.38 0.11 var(--h-crest));
+    --code-line: oklch(0.245 0.045 var(--h-ink) / 0.4);
+  }
+  a {
+    text-decoration-color: currentColor;
+    text-decoration-thickness: calc(2 * var(--hair));
+  }
+}
+
+/* Forced colours: the browser drops box shadows and replaces author
+   colours with the reader's palette, so the pill edges, the pressed
+   state, and the hairline separators drawn as shadows above would
+   vanish. Restate them with real borders in system colours. */
+@media (forced-colors: active) {
+  .btn, .chip, .copy, .badge, .segmented, .segmented button {
+    border: var(--hair) solid ButtonText;
+  }
+  /* Selection takes the border, focus keeps the outline. An outline on
+     the selected rule would override :focus-visible above and make a
+     focused selected control look the same as an unfocused one. */
+  .btn[aria-pressed="true"], .chip[aria-pressed="true"], .btn-primary,
+  .segmented button.is-active, .copy[data-state="copied"] {
+    border: calc(2 * var(--hair)) solid Highlight;
+  }
+  :focus-visible {
+    outline: 0.125rem solid Highlight;
+    outline-offset: 0.2rem;
+  }
+  hr { border-block-start: var(--hair) solid CanvasText; background: none; }
+  th, td, .codeblock figcaption, .kpi, .lines a, .coda {
+    border-block-end: var(--hair) solid CanvasText;
+  }
+  .toc, .scrollbox { border-inline-start: var(--hair) solid CanvasText; }
+  .note, .provenance, .lyrics li[data-now] {
+    border-inline-start: 0.15rem solid Highlight;
+  }
+}
+
+/* Print: paper gets the light palette, whatever theme is on screen.
+   Browsers drop page backgrounds by default, so dark-theme ink would
+   print near-white on white. Values match :root[data-theme="light"]. */
+@media print {
+  :root {
+    --bg: oklch(0.972 0.014 var(--h-node));
+    --bg-2: oklch(0.945 0.016 var(--h-node));
+    --surface: oklch(0.99 0.008 var(--h-node));
+    --surface-2: oklch(0.955 0.014 var(--h-node));
+    --ink: oklch(0.245 0.045 var(--h-ink));
+    --ink-2: oklch(0.36 0.04 var(--h-ink));
+    --muted: oklch(0.5 0.03 var(--h-ink));
+    --line: oklch(0.245 0.045 var(--h-ink) / 0.13);
+    --line-2: oklch(0.245 0.045 var(--h-ink) / 0.28);
+    --accent: oklch(0.54 0.12 var(--h-crest));
+    --accent-strong: oklch(0.42 0.1 var(--h-crest));
+    --accent-2: oklch(0.58 0.145 var(--h-trough));
+    --accent-3: oklch(0.52 0.1 var(--h-node));
+    --wash: oklch(0.54 0.12 var(--h-crest) / 0.1);
+    --link: oklch(0.47 0.11 var(--h-crest));
+    --code-bg: oklch(0.94 0.016 var(--h-node) / 0.85);
+    --code-line: oklch(0.245 0.045 var(--h-ink) / 0.12);
+    --code-ink: oklch(0.36 0.07 var(--h-crest));
+    --ok: oklch(0.48 0.1 calc(var(--eco-hue) - 48));
+    --alert: oklch(0.5 0.14 var(--h-trough));
+    --alert-soft: oklch(0.58 0.145 var(--h-trough) / 0.08);
+    --alert-line: oklch(0.58 0.145 var(--h-trough) / 0.45);
+    --gold-flat: oklch(0.52 0.1 var(--h-node));
+    color-scheme: light;
+  }
+  body { background: #fff; }
+  .skip, .weft-nav, .controls, button, input { display: none !important; }
+  /* The loom medium carries an inline display, so this needs !important. */
+  .medium { display: none !important; }
+  h1, h2, h3, canvas, svg { break-inside: avoid; }
+  h1, h2, h3 { break-after: avoid; }
+}

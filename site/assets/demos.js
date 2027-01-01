@@ -65,7 +65,9 @@ export function mountMixerDemo(host, options) {
     chip.style.color = p.bg;
     chip.style.borderRadius = `${v.rounding}rem`;
     out.textContent = `weights  ${w.map((x, i) => `${names[i]} ${x.toFixed(2)}`).join("  ")}\nrounding ${v.rounding.toFixed(3)}  density ${v.density.toFixed(3)}\nhue      ${v.hue.toFixed(3)}  contrast ${v.contrast.toFixed(3)}`;
-    onChange?.(w, v);
+    // onChange is a notice, not a gate: a throw from it must not strand
+    // the mount or report a blend that applied as a failure.
+    try { onChange?.(w, v); } catch { /* notice only */ }
   };
   pad = mountSimplexPad(padHost, { labels: names, weights, hues: names.map((n) => presets[n].hue), onChange: apply });
   apply(pad.get());
@@ -96,6 +98,7 @@ export function mountCellDemo(host, options) {
   // Groups speak in the palette's voices: crest, trough, node.
   let layout = null;
   let items = [];
+  let picked = null;
 
   const draw = () => {
     // Recheck the mutable state first. A bad redraw throws here and
@@ -134,6 +137,9 @@ export function mountCellDemo(host, options) {
       g.append(r, t);
       svg.append(g);
     }
+    // A redraw resets the readout and rebuilds the cell nodes, so the
+    // next pointer move must write the pick again even over the same cell.
+    picked = null;
     readout.textContent = `${layout.fits ? "fits" : "does not fit"} · side scale ${layout.scale.toFixed(2)} · area ratio of c1 to c2 = value ratio ${(items[0].weight / items[1].weight).toFixed(2)}`;
   };
 
@@ -142,6 +148,9 @@ export function mountCellDemo(host, options) {
     const point = cellPickPoint(ev, svg.getBoundingClientRect(), state.width, state.height);
     if (!point) return;
     const i = hitTest(layout, point[0], point[1]);
+    // Moves over one cell would rewrite the same live readout each time.
+    if (i === picked) return;
+    picked = i;
     svg.querySelectorAll(".hit").forEach((n) => n.classList.remove("hit"));
     if (i >= 0) {
       svg.querySelector(`g[data-index="${i}"]`)?.classList.add("hit");
