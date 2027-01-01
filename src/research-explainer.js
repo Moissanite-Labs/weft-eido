@@ -288,6 +288,19 @@ export function fitCanvasToDisplaySize(canvas, options = {}) {
   return { width: canvas.width, height: canvas.height, ratio };
 }
 
+// Every callback in this module is synchronous. A promise returned from
+// one used to become the state itself, or be dropped, and the readout
+// read undefined from then on. The check names the callback and fails at
+// the call, before the state, the visuals, or the readout move. The
+// rejection is swallowed: the error thrown here already reports the
+// mistake, and an unhandled rejection would report it a second time.
+function checkSynchronous(name, value) {
+  if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
+  if (typeof value.then !== "function") return value;
+  Promise.resolve(value).catch(() => {});
+  throw new TypeError(`research explainer ${name} must not be a promise; callbacks are synchronous`);
+}
+
 const mountedRoots = new WeakSet();
 
 function isPlainObject(value) {
@@ -536,7 +549,7 @@ export function mountResearchExplainer(root, config) {
       `research explainer controls do not fit the wiring: ${controlGaps.join(", ")}`,
     );
   }
-  let state = config.initialState;
+  let state = checkSynchronous("initialState", config.initialState);
   // A browser blocks a real click on a disabled control. It does not
   // block one marked aria-disabled, which is how a host shows a control
   // as unavailable while keeping it focusable. The handlers check the
@@ -551,21 +564,27 @@ export function mountResearchExplainer(root, config) {
   // with no active button makes no call. If several buttons in one group
   // carry the active mark, the last one wins. A handler that is not a
   // function is named by the wiring check below, so the feeding skips it
-  // here instead of failing on the call.
+  // here instead of failing on the call. A handler that returns a promise
+  // fails here at the call, before anything is registered, so a mount
+  // that would read a promise as the state never starts.
   if (typeof config.segment === "function") {
     for (const group of root.querySelectorAll("[data-segment-group]")) {
       for (const button of group.querySelectorAll("button[data-segment]")) {
         if (button.classList?.contains("is-active")) {
           state =
-            config.segment(state, group.dataset.segmentGroup, button.dataset.segment, root) ??
-            state;
+            checkSynchronous(
+              "segment",
+              config.segment(state, group.dataset.segmentGroup, button.dataset.segment, root),
+            ) ?? state;
         }
       }
     }
   }
   if (typeof config.range === "function") {
     for (const input of root.querySelectorAll("input[data-range]")) {
-      state = config.range(state, input.dataset.range, Number(input.value), root) ?? state;
+      state =
+        checkSynchronous("range", config.range(state, input.dataset.range, Number(input.value), root)) ??
+        state;
     }
   }
   const disposers = [];
@@ -689,7 +708,7 @@ export function mountResearchExplainer(root, config) {
     // readouts stale with no error, so the shape is checked before any
     // target is written. This runs on every call, so the mount check and
     // every render check the return the same way.
-    const kpiValues = config.kpis?.(forState);
+    const kpiValues = checkSynchronous("kpis", config.kpis?.(forState));
     if (kpiValues !== null && kpiValues !== undefined && !isPlainObject(kpiValues)) {
       throw new TypeError(
         `research explainer kpis must return a plain object, null, or undefined, got ${shapeName(kpiValues)}`,
@@ -734,7 +753,7 @@ export function mountResearchExplainer(root, config) {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, width, height);
     try {
-      config.render?.(ctx, state, { width, height, ratio });
+      checkSynchronous("render", config.render?.(ctx, state, { width, height, ratio }));
     } finally {
       // A drawing that throws part way cannot be undone. The readouts can
       // still match the state, so they are written either way and the error
@@ -794,7 +813,8 @@ export function mountResearchExplainer(root, config) {
         // A control that is disabled when the event arrives rests: no
         // handler call, no state change, no active mark change, no render.
         if (isDisabled(button)) return;
-        state = action(state, root) ?? state;
+        const next = checkSynchronous(`action "${button.dataset.action}"`, action(state, root));
+        state = next ?? state;
         render();
       };
       button.addEventListener("click", onClick);
@@ -816,7 +836,11 @@ export function mountResearchExplainer(root, config) {
           event?.preventDefault();
           if (isDisabled(button)) return;
           if (button.classList.contains("is-active") && button.getAttribute("aria-pressed") === "true") return;
-          state = config.segment?.(state, name, button.dataset.segment, root) ?? state;
+          const next = checkSynchronous(
+            "segment",
+            config.segment?.(state, name, button.dataset.segment, root),
+          );
+          state = next ?? state;
           for (const sibling of group.querySelectorAll("button[data-segment]")) {
             const active = sibling === button;
             if (sibling.classList.contains("is-active") !== active) sibling.classList.toggle("is-active", active);
@@ -855,20 +879,23 @@ export function mountResearchExplainer(root, config) {
         }
       };
       // The browser moves the thumb before the input event fires. If the host
-      // range function throws, the state, drawing, and readout stay at the old
-      // value, so the thumb goes back to the last value that landed and the
-      // output and progress fill sync to it. The error still reaches the
-      // caller. The last landed value moves only after a call that succeeds.
+      // range function throws or returns a promise, the state, drawing, and
+      // readout stay at the old value, so the thumb goes back to the last
+      // value that landed and the output and progress fill sync to it. The
+      // error still reaches the caller. The last landed value moves only
+      // after a call that succeeds and passes the promise check.
       let landed = input.value;
       const onInput = () => {
         if (isDisabled(input)) return;
+        let next;
         try {
-          state = config.range?.(state, name, Number(input.value), root) ?? state;
+          next = checkSynchronous("range", config.range?.(state, name, Number(input.value), root));
         } catch (error) {
           input.value = landed;
           sync();
           throw error;
         }
+        state = next ?? state;
         sync();
         landed = input.value;
         render();
@@ -889,7 +916,8 @@ export function mountResearchExplainer(root, config) {
     if (feedNew) {
       for (const { group, name, button } of freshSegments) {
         if (!button.classList?.contains("is-active")) continue;
-        state = config.segment?.(state, name, button.dataset.segment, root) ?? state;
+        state =
+          checkSynchronous("segment", config.segment?.(state, name, button.dataset.segment, root)) ?? state;
         for (const sibling of group.querySelectorAll("button[data-segment]")) {
           const active = sibling === button;
           if (sibling.classList.contains("is-active") !== active) sibling.classList.toggle("is-active", active);
@@ -898,7 +926,8 @@ export function mountResearchExplainer(root, config) {
         }
       }
       for (const { name, input } of freshRanges) {
-        state = config.range?.(state, name, Number(input.value), root) ?? state;
+        state =
+          checkSynchronous("range", config.range?.(state, name, Number(input.value), root)) ?? state;
       }
     }
 
@@ -991,13 +1020,24 @@ export function mountResearchExplainer(root, config) {
     const start = () => {
       if (reduced?.matches || !config.tick) return;
       const tick = () => {
+        let promised = false;
         try {
-          state = config.tick(state, root) ?? state;
+          const result = config.tick(state, root);
+          try {
+            // A promise returned from tick fails at the call and stops the
+            // loop, so the error is reported once instead of every frame.
+            checkSynchronous("tick", result);
+          } catch (error) {
+            promised = true;
+            throw error;
+          }
+          state = result ?? state;
           render();
         } finally {
           // One frame that throws must not end the loop for good. The next
-          // frame is booked either way, and the error still reaches the page.
-          frames.push(window.requestAnimationFrame(tick));
+          // frame is booked either way, and the error still reaches the
+          // page — except for a promise return, which stops the loop.
+          if (!promised) frames.push(window.requestAnimationFrame(tick));
         }
       };
       frames.push(window.requestAnimationFrame(tick));
