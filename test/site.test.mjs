@@ -421,5 +421,5 @@ test("each soundtrack player names its track", () => {
   const js = fs.readFileSync(path.join(siteDir, "assets", "harmonic.js"), "utf8");
   assert.match(js, /const track = \(btn\.getAttribute\("aria-label"\) \|\| ""\)\.replace\(\/\^Play \/, ""\);/, "the track comes from the markup name");
   assert.match(js, /nameBtn\("Pause"\); \}\);/, "playing renames the button");
-  assert.match(js, /nameBtn\("Play"\); drive\(null\); \}\);/, "pausing renames it back");
+  assert.match(js, /nameBtn\("Play"\); drive\(null\); paintTime\(\); \};/, "pausing renames it back");
 });
