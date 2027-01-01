@@ -76,7 +76,7 @@ test("the tick loop keeps one pending frame and follows reduced motion changes",
   // Starting refuses to schedule twice, and a tick that runs under reduced
   // motion schedules nothing after it.
   assert.match(src, /if \(disposed \|\| frame \|\| reduced\?\.matches \|\| !config\.tick\) return;/);
-  assert.match(src, /if \(!reduced\?\.matches\) frame = window\.requestAnimationFrame\(tick\);/);
+  assert.match(src, /if \(!disposed && !reduced\?\.matches\) frame = window\.requestAnimationFrame\(tick\);/);
   // Stop cancels the one pending frame.
   assert.match(src, /const stop = \(\) => \{\s+if \(frame\) window\.cancelAnimationFrame\(frame\);\s+frame = 0;\s+\};/);
   // A reduced motion change stops or restarts the loop, and destroy removes
@@ -196,6 +196,32 @@ test("destroy cancels the pending frame, and reduced motion stops and restarts i
     assert.equal(mounted.pending.size, 0);
     mounted.handle.destroy();
     assert.equal(mounted.pending.size, 0);
+  } finally {
+    mounted.restore();
+  }
+});
+
+test("a render that destroys its handle queues nothing after", () => {
+  let renders = 0;
+  let destroyOnRender = false;
+  let mounted;
+  mounted = mountWithFakeFrames({
+    initialState: 0,
+    render: () => {
+      renders += 1;
+      if (destroyOnRender) mounted.handle.destroy();
+    },
+    tick: (state) => state + 1,
+  });
+  try {
+    assert.equal(mounted.pending.size, 1);
+    assert.equal(renders, 1);
+    destroyOnRender = true;
+    assert.equal(mounted.flush(), true);
+    assert.equal(renders, 2);
+    assert.equal(mounted.pending.size, 0);
+    assert.equal(mounted.flush(), false);
+    assert.equal(renders, 2);
   } finally {
     mounted.restore();
   }

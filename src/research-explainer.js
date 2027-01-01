@@ -229,8 +229,8 @@ export function mountResearchExplainer(root, config) {
 
   // One pending frame id, not a list of every id ever scheduled. Turning
   // reduced motion on stops the loop; turning it off starts it again. The
-  // disposed flag is set before cleanup, so a tick that destroys its own
-  // handle cannot render or queue another frame on the way out.
+  // disposed flag is set before cleanup, so a tick or render that destroys
+  // its own handle cannot queue another frame on the way out.
   let frame = 0;
   let disposed = false;
   const stop = () => {
@@ -245,7 +245,7 @@ export function mountResearchExplainer(root, config) {
       state = config.tick(state, root) ?? state;
       if (disposed) return;
       render();
-      if (!reduced?.matches) frame = window.requestAnimationFrame(tick);
+      if (!disposed && !reduced?.matches) frame = window.requestAnimationFrame(tick);
     };
     frame = window.requestAnimationFrame(tick);
   };
