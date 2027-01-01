@@ -226,6 +226,31 @@ test("view transitions stay off under reduced motion", () => {
   assert.equal(guarded.length, rules.length, "every @view-transition rule needs a no-preference guard");
 });
 
+test("reduced motion holds without script in both site stylesheets", () => {
+  // theme.js sets the reduced-motion class. Each class rule needs a mirror
+  // under the media query, so the setting holds when theme.js is blocked
+  // or fails, and the two copies cannot drift apart in silence (#85).
+  for (const name of ["site.css", "ecosystem.css"]) {
+    const css = fs.readFileSync(path.join(siteDir, "assets", name), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "");
+    const media = css.match(/@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n\}/);
+    assert.ok(media, `${name} carries a reduced-motion media block`);
+    const classRules = [...css.matchAll(/html\.reduced-motion( [^{]+)? \{ ([^}]+) \}/g)];
+    assert.ok(classRules.length >= 1, `${name} carries reduced-motion class rules`);
+    for (const [, rest, decl] of classRules) {
+      const selector = rest ? rest.trim() : "html";
+      assert.ok(
+        media[1].includes(`${selector} { ${decl} }`),
+        `${name} media block mirrors ${selector} { ${decl} }`,
+      );
+    }
+    // No mirror without a class rule either, so a rule deleted from one
+    // copy fails here instead of leaving a stray behind.
+    const mirrors = [...media[1].matchAll(/([^{]+) \{ ([^}]+) \}/g)];
+    assert.equal(mirrors.length, classRules.length, `${name} mirror count matches class rule count`);
+  }
+});
+
 test("print uses the light palette and hides screen chrome", () => {
   const css = fs.readFileSync(path.join(siteDir, "assets", "site.css"), "utf8");
   const print = css.match(/@media print \{([\s\S]*)\}\s*$/);

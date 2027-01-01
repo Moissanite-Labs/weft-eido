@@ -342,6 +342,17 @@ html.loom-unfold [data-u="front"] {
   html.loom-unfold [data-u] { opacity: 1; -webkit-mask-image: none; mask-image: none; }
 }
 
+/* Reduced motion without script. theme.js sets the reduced-motion class
+   that turns smooth scrolling and the transitions off. These rules mirror
+   the class rules under the media query itself, so the setting holds when
+   theme.js is blocked or fails. A site test pins each pair together. */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  :is(.btn, .chip) { transition: none; }
+  .preview { transition: none; }
+  .lyrics li { transition: none; }
+}
+
 /* Shared properties the module CSS (reading-weave.css, condense.css) reads.
    html:root[data-theme] outranks the modules' own light and dark defaults. */
 html:root[data-theme] {
