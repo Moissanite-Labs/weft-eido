@@ -21,6 +21,8 @@ test("makeToyCell checks the seed, the options, and the size cap", () => {
   assert.equal(makeToyCell().seed, 20261112);
   assert.equal(makeToyCell(7, null).size, 8);
   assert.throws(() => makeToyCell(7, { sizee: 12 }), /unknown option sizee; known options are size, coreRows/);
+  // The seed is checked before the options, so its error wins when both are wrong.
+  assert.throws(() => makeToyCell("7", { sizee: 12 }), /seed must be an integer/);
   assert.throws(() => makeToyCell(7, []), /options must be a plain object/);
   assert.throws(() => makeToyCell(7, { size: 1025 }), /size must be an integer between 4 and 1024/);
   assert.throws(() => makeToyCell(7, { size: 100000 }), /size must be an integer between 4 and 1024/);
