@@ -239,6 +239,23 @@ export function skeleton(passages, sections = [], { source = true } = {}) {
   return data;
 }
 
+
+/**
+ * True when section `id` can fold: the data holds its own five headings, a
+ * written summary, and, with `eli5` on, a written ELI5 line. Each group must
+ * hold the id as its own entry. A section named "toString" with nothing
+ * written must not fold on the inherited member, and its summary line must
+ * never reach the page.
+ */
+export function canFoldSection(data, id, { eli5 = true } = {}) {
+  if (!data || !id) return false;
+  const heads = data.headings, tldr = data.tldr, eli = data.eli5;
+  if (!heads || !Object.hasOwn(heads, id) || !Array.isArray(heads[id]) || heads[id].length !== 5) return false;
+  if (!tldr || !Object.hasOwn(tldr, id) || typeof tldr[id] !== "string" || !tldr[id]) return false;
+  if (eli5 && (!eli || !Object.hasOwn(eli, id) || typeof eli[id] !== "string" || !eli[id])) return false;
+  return true;
+}
+
 /* ------------------------------------------------------------ DOM helpers */
 
 const DEFAULT_BLOCKS = "main :is(p, li)";
@@ -375,8 +392,8 @@ export function setupCondense(data, reading, options = {}) {
     .map((el) => {
       const id = sectionId(el);
       const h = el.querySelector(heading);
-      const heads = data.headings?.[id], tldr = data.tldr?.[id], eli5 = data.eli5?.[id];
-      if (!id || !h || !Array.isArray(heads) || heads.length !== 5 || typeof tldr !== "string" || !tldr || (withEli5 && (typeof eli5 !== "string" || !eli5))) return null;
+      if (!h || !canFoldSection(data, id, { eli5: withEli5 })) return null;
+      const heads = data.headings[id], tldr = data.tldr[id], eli5 = data.eli5?.[id];
       const sum = document.createElement("p");
       sum.className = "cx-sum";
       sum.innerHTML = tldr;
