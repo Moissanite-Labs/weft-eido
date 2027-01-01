@@ -4,6 +4,7 @@
 // loads this one file.
 
 import { scene, drive, somatic, ripple, reduced, onPalette } from "./loom.js";
+import { parseSrt, cueIndexAt, clockText, chordLift } from "./harmonic-cues.js";
 import {
   TAU, SPEED_OF_SOUND, cents, wavelength, gcd, nearestRatio, intervalName,
   partials, dyadRoughness, pairRoughness, minima,
@@ -32,13 +33,22 @@ const pressable = (buttons, onPick) => {
  * Takes the text, or a function that builds it, which runs only when due.
  */
 function writer(el, every = 120) {
-  let last = 0;
-  return (text, force = false) => {
-    const now = performance.now();
-    if (!el || (!force && now - last < every)) return;
-    last = now;
-    const next = typeof text === "function" ? text() : text;
+  let last = 0, pending = null, timer = 0;
+  const flush = () => {
+    timer = 0;
+    last = performance.now();
+    const next = typeof pending === "function" ? pending() : pending;
+    pending = null;
     if (el.textContent !== next) el.textContent = next;
+  };
+  return (text, force = false) => {
+    if (!el) return;
+    pending = text;
+    const now = performance.now();
+    // A throttled call is kept, not dropped: the last value paints when
+    // the window ends, even if no later frame calls again.
+    if (force || now - last >= every) { clearTimeout(timer); flush(); }
+    else if (!timer) timer = setTimeout(flush, every - (now - last));
   };
 }
 
@@ -63,8 +73,7 @@ function chordAudio() {
       if (ctx.state === "suspended") ctx.resume();
       const t = ctx.currentTime;
       // Lift low chords into a range small speakers can carry; ratios are kept.
-      let lift = 1;
-      while (Math.min(...freqs) * lift < 110) lift *= 2;
+      const lift = chordLift(freqs);
       const fs = freqs.map((f) => f * lift);
       if (voices.length === fs.length) {
         voices.forEach((v, i) => v.osc.frequency.setTargetAtTime(fs[i], t, 0.06));
@@ -779,12 +788,6 @@ function initSoundtrack() {
   const players = [...document.querySelectorAll("[data-player]")];
   if (!players.length) return;
   let actx = null;
-  const parseSrt = (text) => text.replace(/\r/g, "").split(/\n\n+/).map((block) => {
-    const m = block.match(/(\d+):(\d+):(\d+)[,.](\d+)\s+-->\s+(\d+):(\d+):(\d+)[,.](\d+)/);
-    if (!m) return null;
-    const sec = (a, b, c, d) => +a * 3600 + +b * 60 + +c + +d / 1000;
-    return { start: sec(m[1], m[2], m[3], m[4]), end: sec(m[5], m[6], m[7], m[8]) };
-  }).filter(Boolean);
   for (const host of players) {
     const media = host.querySelector("audio");
     const btn = host.querySelector("[data-play]");
@@ -809,9 +812,8 @@ function initSoundtrack() {
         wave = new Uint8Array(analyser.fftSize);
       } catch (e) { analyser = null; }
     };
-    const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
     const paintTime = () => {
-      if (time) time.textContent = `${clock(media.currentTime || 0)} / ${clock(media.duration || 0)}`;
+      if (time) time.textContent = `${clockText(media.currentTime)} / ${clockText(media.duration)}`;
       if (seek && Number.isFinite(media.duration)) seek.value = String((media.currentTime / media.duration) * 1000 || 0);
     };
     btn.addEventListener("click", () => {
@@ -835,9 +837,7 @@ function initSoundtrack() {
     let current = -1;
     media.addEventListener("timeupdate", () => {
       if (!timing.length) return;
-      const tt = media.currentTime;
-      let idx = -1;
-      for (let i = 0; i < timing.length; i += 1) if (tt >= timing[i].start) idx = i;
+      const idx = cueIndexAt(timing, media.currentTime);
       if (idx !== current) {
         cues[current]?.removeAttribute("data-now");
         current = idx;
