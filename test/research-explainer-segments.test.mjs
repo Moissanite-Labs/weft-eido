@@ -34,6 +34,10 @@ function element(dataset = {}, buttons = []) {
 
 function segmentButton(value, { active = false, pressed } = {}) {
   const button = element({ segment: value });
+  // The merged control type check reads tagName and type, so the stand-in
+  // carries what a real type="button" button reports.
+  button.tagName = "BUTTON";
+  button.type = "button";
   button.active = active;
   button.attrs["aria-pressed"] = pressed ?? (active ? "true" : "false");
   return button;
@@ -99,6 +103,11 @@ test("misshapen segment groups throw together at mount and register nothing", ()
     segmentButton("off"),
   ]);
   const action = element({ action: "step" });
+  // The merged control type check reads tagName and type, so the action
+  // stand-in carries what a real type="button" button reports; the shape
+  // error this test expects still fires first among the group checks.
+  action.tagName = "BUTTON";
+  action.type = "button";
   const h = harness({ groups: [empty, repeated, secondMode], actions: [action] });
   try {
     let renders = 0;

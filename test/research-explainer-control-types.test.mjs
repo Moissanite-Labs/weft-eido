@@ -59,11 +59,17 @@ function harness({ actions = [], groups = [] } = {}) {
     height: 0,
     getContext: () => ({ setTransform: () => {}, clearRect: () => {} }),
   };
+  const segmentButtons = groups.flatMap((group) => group.querySelectorAll("button[data-segment]"));
   const root = {
     querySelector: (selector) => (selector === "[data-stage]" ? stage : null),
+    // The merged mount reads the stage through querySelectorAll and
+    // checks every control name and part, so the stand-in answers each
+    // selector from the same element lists.
     querySelectorAll: (selector) => {
+      if (selector === "[data-stage]") return [stage];
       if (selector === "[data-action]") return actions;
       if (selector === "[data-segment-group]") return groups;
+      if (selector === "[data-segment]") return segmentButtons;
       return [];
     },
   };
@@ -141,7 +147,14 @@ test("plain buttons mount, and both click handlers stop the default", () => {
   const action = element({ action: "step" });
   const input = element({ action: "step" }, { tag: "INPUT" });
   const button = element({ segment: "matrix" });
-  const h = harness({ actions: [action, input], groups: [group([button])] });
+  // The merged segment shape check needs exactly one active button with
+  // matching aria-pressed per group, so the group carries an active
+  // sibling and this button starts inactive with aria-pressed="false".
+  button.attrs["aria-pressed"] = "false";
+  const active = element({ segment: "causal" });
+  active.active = true;
+  active.attrs["aria-pressed"] = "true";
+  const h = harness({ actions: [action, input], groups: [group([active, button])] });
   try {
     const handle = mountResearchExplainer(h.root, config(calls));
     let prevented = 0;
@@ -161,7 +174,14 @@ test("plain buttons mount, and both click handlers stop the default", () => {
 test("a control changed to submit after mount still cannot submit", () => {
   const action = element({ action: "step" });
   const button = element({ segment: "matrix" });
-  const h = harness({ actions: [action], groups: [group([button])] });
+  // The merged segment shape check needs exactly one active button with
+  // matching aria-pressed per group, so the group carries an active
+  // sibling and this button starts inactive with aria-pressed="false".
+  button.attrs["aria-pressed"] = "false";
+  const active = element({ segment: "causal" });
+  active.active = true;
+  active.attrs["aria-pressed"] = "true";
+  const h = harness({ actions: [action], groups: [group([active, button])] });
   try {
     const handle = mountResearchExplainer(h.root, config());
     action.type = "submit";

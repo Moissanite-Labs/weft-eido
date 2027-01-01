@@ -182,6 +182,12 @@ test("duplicate range names and a stray range element fail, well-shaped parts mo
   const activeButton = element({ segment: "causal" });
   activeButton.active = true;
   activeButton.attrs["aria-pressed"] = "true";
+  // The merged control type check reads tagName and type, so the segment
+  // stand-ins carry what a real type="button" button reports.
+  for (const segmentButton of [button, activeButton]) {
+    segmentButton.tagName = "BUTTON";
+    segmentButton.type = "button";
+  }
   const group = element({ segmentGroup: "lens" }, [button, activeButton]);
   const input = element({ range: "radius" });
   h = harness({

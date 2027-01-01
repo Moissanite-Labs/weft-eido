@@ -31,6 +31,10 @@ function harness() {
   const button = (dataset) => {
     const element = {
       dataset,
+      // The merged control type check reads tagName and type, so the
+      // stand-ins carry what a real type="button" button reports.
+      tagName: "BUTTON",
+      type: "button",
       handlers: {},
       attrs: {},
       classes: new Set(),
