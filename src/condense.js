@@ -177,6 +177,22 @@ export function meterFill(restless, level, options) {
   return 1;
 }
 
+/**
+ * Read a stored level value: a bare number from an older version, or
+ * `{ level, lv }` with a level per passage hash. A missing or unreadable
+ * value reads as level 0 with no passage levels, the same as a first visit.
+ */
+export function parseStoredLevel(raw) {
+  if (raw == null) return { level: 0, lv: {} };
+  let saved;
+  try { saved = JSON.parse(raw); } catch { return { level: 0, lv: {} }; }
+  if (typeof saved === "number") return { level: saved, lv: {} };
+  if (saved && typeof saved === "object") {
+    return { level: saved.level | 0, lv: saved.lv && typeof saved.lv === "object" ? saved.lv : {} };
+  }
+  return { level: 0, lv: {} };
+}
+
 const HEX8 = /^[0-9a-f]{8}$/;
 const UNSAFE = /<\s*(script|iframe|object|embed)\b|\son[a-z]+\s*=|javascript:/i;
 const plain = (html) => String(html).replace(/<[^>]*>/g, "");
@@ -716,15 +732,9 @@ export function setupCondense(data, reading, options) {
   const debug = params.has("attn");
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const key = `:${location.pathname}`;
-  let level = 0;
-  try {
-    const saved = JSON.parse(store.get(key) ?? "null");
-    if (typeof saved === "number") level = saved;
-    else if (saved) {
-      level = saved.level | 0;
-      passages.forEach((p) => (p.lv = clamp(saved.lv?.[p.hash] | 0, 0, 3)));
-    }
-  } catch { /* start fresh */ }
+  const saved = parseStoredLevel(store.get(key));
+  let level = saved.level;
+  passages.forEach((p) => (p.lv = clamp(saved.lv[p.hash] | 0, 0, 3)));
   if (paramsOpt !== false && params.has("condense")) {
     level = parseInt(params.get("condense"), 10) || 0;
     passages.forEach((p) => (p.lv = clamp(level, 0, 3)));
@@ -1037,6 +1047,7 @@ export function setupCondense(data, reading, options) {
     return {
       announce() {},
       update() {},
+      setMin() {},
       setOff(o, show = true) {
         off = o;
         html.classList.toggle("cx-off", o);
@@ -1127,16 +1138,17 @@ export function setupCondense(data, reading, options) {
       "Explained simply.",
     ];
 
-    const setMin = (m) => {
+    const setMin = (m, write = true) => {
+      if (m === minimised && panel.hidden === m && dock.hidden === !m) return;
       minimised = m;
-      store.set("-min", m ? "1" : null);
+      if (write) store.set("-min", m ? "1" : null);
       panel.hidden = m;
       dock.hidden = !m;
       if (m) pop.hidden = true;
     };
-    const setOff = (o, show = true) => {
+    const setOff = (o, show = true, write = true) => {
       off = o;
-      store.set("-off", o ? "1" : null);
+      if (write) store.set("-off", o ? "1" : null);
       html.classList.toggle("cx-off", o);
       xBtn.hidden = o;
       onBtn.hidden = !o;
@@ -1218,7 +1230,7 @@ export function setupCondense(data, reading, options) {
       }
     }
     setMin(minimised);
-    return { announce, update, setOff, destroy() { box.remove(); } };
+    return { announce, update, setOff, setMin, destroy() { box.remove(); } };
   }
 
   // A level picked by the reader (a rung, or the handle): turns condensing back on if it was off.
@@ -1231,6 +1243,36 @@ export function setupCondense(data, reading, options) {
     setLevel(to, "chosen");
     if (to === level) render(true); // e.g. turned back on at the same level
   }
+
+  // Another tab shares the stored level, off, and minimised choices. Apply
+  // its change here, writing nothing back, so tabs cannot bounce storage
+  // events between them. A cleared store reads as the first visit defaults.
+  if (storage !== false) on(window, "storage", (ev) => {
+    if (ev.storageArea !== localStorage) return;
+    if (ev.key === null || ev.key === `${storage}-off`) {
+      const next = ev.key !== null && ev.newValue === "1";
+      if (next !== off) ui.setOff(next, true, false);
+    }
+    if (ev.key === null || ev.key === `${storage}-min`) {
+      ui.setMin(ev.key !== null && ev.newValue === "1", false);
+    }
+    if (ev.key === null || ev.key === `${storage}${key}`) {
+      const next = parseStoredLevel(ev.key === null ? null : ev.newValue);
+      const to = clamp(next.level, 0, top);
+      let changed = to !== level;
+      passages.forEach((p) => {
+        const lv = clamp(next.lv[p.hash] | 0, 0, 3);
+        if (lv !== p.lv) { p.lv = lv; changed = true; }
+      });
+      if (!changed) return;
+      level = to;
+      lastStep = performance.now();
+      if (level !== TLDR) wander.stop();
+      peek.close();
+      render(false);
+      ui.update();
+    }
+  });
 
   /* ---------- The ratchet ---------- */
   ui.setOff(off, false);
