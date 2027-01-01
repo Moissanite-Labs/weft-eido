@@ -4,7 +4,9 @@ import { mountResearchExplainer } from "../src/research-explainer.js";
 
 // Element stand-ins that keep every registered handler, so a failed
 // mount can be checked for handlers left behind. The root answers the
-// name-check selectors from the same element lists the mount wires.
+// name-check selectors from the same element lists the mount wires, and
+// the interpolated output/KPI write selectors ([data-range-output="x"],
+// [data-kpi="x"]) from the same outputs map querySelector uses.
 function element(dataset = {}, options = {}) {
   const el = {
     dataset,
@@ -67,12 +69,16 @@ function harness({ actions = [], groups = [], ranges = [], outputs = {}, kpiTarg
     querySelector: (selector) =>
       selector === "[data-stage]" ? stage : (outputs[selector] ?? null),
     querySelectorAll: (selector) => {
+      if (selector === "[data-stage]") return [stage];
       if (selector === "[data-action]") return actions;
       if (selector === "[data-segment-group]") return groups;
       if (selector === "[data-segment]") return segmentButtons;
       if (selector === "input[data-range]" || selector === "[data-range]") return ranges;
       if (selector === "[data-range-output]") return rangeOutputs;
       if (selector === "[data-kpi]") return kpiTargets;
+      // Output and KPI writes go through interpolated selectors, so
+      // answer those from the same map querySelector reads.
+      if (outputs[selector]) return [outputs[selector]];
       return [];
     },
   };
@@ -183,13 +189,21 @@ test("blank and padded range, output, and KPI names fail in one error", () => {
 test("plain names and names with a space inside still mount and work", () => {
   const calls = [];
   const action = element({ action: "move size" });
+  // The group needs exactly one active button with matching aria-pressed
+  // to pass the shape check. The active mark sits on a sibling, because
+  // a click on the already-active button is a no-op and this test
+  // asserts the click on segmentButton fires config.segment.
   const segmentButton = element({ segment: "two words" });
+  segmentButton.attrs["aria-pressed"] = "false";
+  const activeSegmentButton = element({ segment: "one word" });
+  activeSegmentButton.active = true;
+  activeSegmentButton.attrs["aria-pressed"] = "true";
   const range = element({ range: "move size" }, { tag: "INPUT", type: "range", value: "7" });
   const output = element({ rangeOutput: "move size" }, { tag: "OUTPUT" });
   const kpi = element({ kpi: "move size" }, { tag: "OUTPUT" });
   const h = harness({
     actions: [action],
-    groups: [group("lens", [segmentButton])],
+    groups: [group("lens", [segmentButton, activeSegmentButton])],
     ranges: [range],
     outputs: {
       '[data-range-output="move size"]': output,

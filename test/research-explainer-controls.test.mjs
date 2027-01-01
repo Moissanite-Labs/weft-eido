@@ -63,7 +63,10 @@ function mount(config) {
     height: 0,
     getContext: () => ({ setTransform: () => {}, clearRect: () => {} }),
   };
-  const kpis = [element(), element()];
+  // The merged name check reads a dataset name off every readout, and
+  // the render and sync writes go through interpolated selectors, so
+  // the stand-ins carry the names the configs below use.
+  const kpis = [element({ kpi: "commits" }), element({ kpi: "commits" })];
   for (const kpi of kpis) kpi.textContent = "0";
   const segments = ["matrix", "parametric", "causal"].map((value) => element({ segment: value }));
   segments[0].classes.add("is-active");
@@ -71,16 +74,26 @@ function mount(config) {
   segments[1].attrs["aria-pressed"] = "false";
   segments[2].attrs["aria-pressed"] = "false";
   const group = { dataset: { segmentGroup: "lens" }, querySelectorAll: () => segments };
-  const outputs = [element(), element()];
+  const outputs = [element({ rangeOutput: "radius" }), element({ rangeOutput: "radius" })];
   const range = element({ range: "radius" });
   Object.assign(range, { min: "0", max: "2", value: "1" });
   const root = {
     querySelector: (selector) => (selector === "[data-stage]" ? canvas : null),
     querySelectorAll: (selector) => {
+      if (selector === "[data-stage]") return [canvas];
       if (selector === "[data-segment-group]") return [group];
-      if (selector.startsWith("input")) return [range];
-      if (selector.includes("data-kpi")) return kpis;
-      if (selector.includes("data-range-output")) return outputs;
+      if (selector === "[data-segment]") return segments;
+      if (selector === "input[data-range]" || selector === "[data-range]") return [range];
+      if (selector === "[data-kpi]") return kpis;
+      if (selector === "[data-range-output]") return outputs;
+      // Output and KPI writes use interpolated selectors; answer them
+      // by dataset name so every duplicate readout updates.
+      const kpiName = /^\[data-kpi="([^"]*)"\]$/.exec(selector);
+      if (kpiName) return kpis.filter((kpi) => kpi.dataset.kpi === kpiName[1]);
+      const outputName = /^\[data-range-output="([^"]*)"\]$/.exec(selector);
+      if (outputName) {
+        return outputs.filter((output) => output.dataset.rangeOutput === outputName[1]);
+      }
       return [];
     },
   };
@@ -109,6 +122,11 @@ test("KPI render updates every target for a name and writes only on a change", (
   const mounted = mount({
     initialState: {},
     kpis: () => ({ commits }),
+    // No-op handlers for the segment group and range input in the root:
+    // the merged unwired check fails the mount while a present control
+    // has no function handler.
+    segment: (state) => state,
+    range: (state) => state,
     render: () => {},
   });
   try {
@@ -135,9 +153,17 @@ test("a repeat segment press rests and a switch writes only changed buttons", ()
       segmentCalls += 1;
       return { ...state, lens: value };
     },
+    // No-op range handler: the merged unwired check fails the mount
+    // while the range input in the root has no function handler.
+    range: (state) => state,
     render: () => { renders += 1; },
   });
   try {
+    // The merged mount feeds the active segment button through the
+    // segment function once before the first render; that call is
+    // covered by research-explainer-initial.test.mjs, so the press
+    // assertions below count from zero.
+    segmentCalls = 0;
     const writes = () => mounted.segments.map((button) => [button.classWrites, button.attrWrites]);
     mounted.segments[0].listeners.click();
     assert.equal(segmentCalls, 0);
@@ -165,6 +191,9 @@ test("range sync updates every output and writes only on a change", () => {
   const mounted = mount({
     initialState: {},
     range: (state) => state,
+    // No-op segment handler: the merged unwired check fails the mount
+    // while the segment group in the root has no function handler.
+    segment: (state) => state,
     render: () => { renders += 1; },
   });
   try {

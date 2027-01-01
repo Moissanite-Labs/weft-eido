@@ -373,18 +373,24 @@ export function mountResearchExplainer(root, config) {
   // handler is registered and before the first render, so the state, the
   // sliders, and the active segment button agree from the start. A group
   // with no active button makes no call. If several buttons in one group
-  // carry the active mark, the last one wins.
-  for (const group of root.querySelectorAll("[data-segment-group]")) {
-    for (const button of group.querySelectorAll("button[data-segment]")) {
-      if (button.classList?.contains("is-active")) {
-        state =
-          config.segment?.(state, group.dataset.segmentGroup, button.dataset.segment, root) ??
-          state;
+  // carry the active mark, the last one wins. A handler that is not a
+  // function is named by the wiring check below, so the feeding skips it
+  // here instead of failing on the call.
+  if (typeof config.segment === "function") {
+    for (const group of root.querySelectorAll("[data-segment-group]")) {
+      for (const button of group.querySelectorAll("button[data-segment]")) {
+        if (button.classList?.contains("is-active")) {
+          state =
+            config.segment(state, group.dataset.segmentGroup, button.dataset.segment, root) ??
+            state;
+        }
       }
     }
   }
-  for (const input of root.querySelectorAll("input[data-range]")) {
-    state = config.range?.(state, input.dataset.range, Number(input.value), root) ?? state;
+  if (typeof config.range === "function") {
+    for (const input of root.querySelectorAll("input[data-range]")) {
+      state = config.range(state, input.dataset.range, Number(input.value), root) ?? state;
+    }
   }
   const disposers = [];
   const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
@@ -393,12 +399,9 @@ export function mountResearchExplainer(root, config) {
   // A misshapen segment group disagrees with itself in silence: an
   // empty group never fires, duplicate values move the active mark
   // with no state change, and two groups with one name show two
-  // answers. Check the shape before registering anything.
-  const segmentGroups = [...root.querySelectorAll("[data-segment-group]")].map((group) => ({
-    group,
-    name: group.dataset.segmentGroup,
-    buttons: [...group.querySelectorAll("button[data-segment]")],
-  }));
+  // answers. Check the shape before registering anything. The segment
+  // groups are read once at the top of the mount, above, and shared by
+  // every check and by the wiring below.
   const segmentGaps = [];
   const seenNames = new Set();
   for (const { name, buttons } of segmentGroups) {
@@ -447,12 +450,6 @@ export function mountResearchExplainer(root, config) {
   };
 
   const actionButtons = [...root.querySelectorAll("[data-action]")];
-  const segmentGroups = [...root.querySelectorAll("[data-segment-group]")].map((group) => ({
-    group,
-    name: group.dataset.segmentGroup,
-    buttons: [...group.querySelectorAll("button[data-segment]")],
-  }));
-  const rangeInputs = [...root.querySelectorAll("input[data-range]")];
 
   // A control with no handler looks live and does nothing, or moves its
   // own visuals while the state stays put. Name every gap at mount,

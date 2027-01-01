@@ -69,6 +69,7 @@ function harness({ groups = [], actions = [] } = {}) {
   const root = {
     querySelector: (selector) => (selector === "[data-stage]" ? canvas : null),
     querySelectorAll: (selector) => {
+      if (selector === "[data-stage]") return [canvas];
       if (selector === "[data-segment-group]") return groups;
       if (selector === "[data-action]") return actions;
       return [];
@@ -177,8 +178,11 @@ test("well-shaped groups mount, and a click moves the active mark and aria-press
       },
       render: () => {},
     });
+    // Mount feeds each group's active button through config.segment before
+    // the first render, in DOM order, so those calls come first.
+    assert.deepEqual(calls, [["lens", "matrix"], ["trail", "on"]]);
     causal.fire("click");
-    assert.deepEqual(calls, [["lens", "causal"]]);
+    assert.deepEqual(calls, [["lens", "matrix"], ["trail", "on"], ["lens", "causal"]]);
     assert.equal(handle.getState().lens, "causal");
     assert.equal(matrix.active, false);
     assert.equal(matrix.attrs["aria-pressed"], "false");

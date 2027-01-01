@@ -41,8 +41,14 @@ function harness() {
       setAttribute(name, value) {
         element.attrs[name] = value;
       },
+      getAttribute(name) {
+        return element.attrs[name] ?? null;
+      },
     };
     element.classList = {
+      contains(name) {
+        return element.classes.has(name);
+      },
       toggle(name, on) {
         if (on) element.classes.add(name);
         else element.classes.delete(name);
@@ -77,19 +83,23 @@ function harness() {
     },
     removeEventListener() {},
   };
-  const output = { textContent: "start" };
-  const kpi = { textContent: "start" };
+  // The merged mount looks every control up with root.querySelectorAll
+  // (never querySelector) and writes readouts through interpolated
+  // selectors, so the stand-in root answers those and the output and
+  // kpi carry the dataset names the name check reads.
+  const output = { dataset: { rangeOutput: "radius" }, textContent: "start" };
+  const kpi = { dataset: { kpi: "n" }, textContent: "start" };
   const root = {
-    querySelector: (selector) => {
-      if (selector === "[data-stage]") return canvas;
-      if (selector.includes("data-range-output")) return output;
-      if (selector.includes("data-kpi")) return kpi;
-      return null;
-    },
     querySelectorAll: (selector) => {
+      if (selector === "[data-stage]") return [canvas];
       if (selector === "[data-action]") return [action];
       if (selector === "[data-segment-group]") return [group];
-      if (selector === "input[data-range]") return [input];
+      if (selector === "[data-segment]") return [segA, segB];
+      if (selector === "input[data-range]" || selector === "[data-range]") return [input];
+      if (selector === "[data-range-output]") return [output];
+      if (selector === `[data-range-output="${output.dataset.rangeOutput}"]`) return [output];
+      if (selector === "[data-kpi]") return [kpi];
+      if (selector === `[data-kpi="${kpi.dataset.kpi}"]`) return [kpi];
       return [];
     },
   };
@@ -106,6 +116,11 @@ test("a range function that throws puts the thumb back to the last landed value"
     let fail = false;
     const handle = mountResearchExplainer(root, {
       initialState: { radius: 2 },
+      // No-op handlers for the other controls in the root: the merged
+      // unwired check fails the mount while any present control has no
+      // function handler.
+      actions: { step: (state) => state },
+      segment: (state) => state,
       range: (state, name, value) => {
         if (fail) throw new Error("range boom");
         return { radius: value };
@@ -136,9 +151,15 @@ test("a range function that throws puts the thumb back to the last landed value"
 test("a second throw reverts to the same landed value and a later good move lands", () => {
   const { root, input, output, kpi, restore } = harness();
   try {
-    let fail = true;
+    // The merged mount feeds the page's starting values through the
+    // range function before the first render, so the throw flag starts
+    // clear and is raised only after the mount returns. The no-op
+    // action and segment handlers satisfy the unwired check.
+    let fail = false;
     const handle = mountResearchExplainer(root, {
       initialState: { radius: 2 },
+      actions: { step: (state) => state },
+      segment: (state) => state,
       range: (state, name, value) => {
         if (fail) throw new Error("range boom");
         return { radius: value };
@@ -146,6 +167,7 @@ test("a second throw reverts to the same landed value and a later good move land
       render: () => {},
       kpis: (state) => ({ n: state.radius }),
     });
+    fail = true;
     input.value = "9";
     assert.throws(() => input.handlers.input(), /range boom/);
     assert.equal(input.value, "2");
@@ -170,16 +192,23 @@ test("a second throw reverts to the same landed value and a later good move land
 test("a segment function that throws leaves the active mark and state where they were", () => {
   const { root, canvas, segA, segB, kpi, restore } = harness();
   try {
-    let fail = true;
+    // The merged mount feeds the active segment button through the
+    // segment function before the first render, so the throw flag
+    // starts clear and is raised only after the mount returns. The
+    // no-op action and range handlers satisfy the unwired check.
+    let fail = false;
     const handle = mountResearchExplainer(root, {
       initialState: { lens: "matrix" },
+      actions: { step: (state) => state },
       segment: (state, group, value) => {
         if (fail) throw new Error("segment boom");
         return { lens: value };
       },
+      range: (state) => state,
       render: () => {},
       kpis: (state) => ({ n: state.lens }),
     });
+    fail = true;
     const clears = canvas.clears;
     assert.throws(() => segB.handlers.click(), /segment boom/);
     assert.equal(segA.classes.has("is-active"), true);
@@ -202,6 +231,10 @@ test("a segment function that throws leaves the active mark and state where they
 test("an action that throws leaves the state and readout where they were", () => {
   const { root, canvas, action, kpi, restore } = harness();
   try {
+    // The action handler is not called at mount (only segment and range
+    // functions are fed), so the throw flag can start raised. The no-op
+    // segment and range handlers satisfy the merged unwired check for
+    // the other controls in the root.
     let fail = true;
     const handle = mountResearchExplainer(root, {
       initialState: { n: 1 },
@@ -211,6 +244,8 @@ test("an action that throws leaves the state and readout where they were", () =>
           return { n: state.n + 1 };
         },
       },
+      segment: (state) => state,
+      range: (state) => state,
       render: () => {},
       kpis: (state) => ({ n: state.n }),
     });
