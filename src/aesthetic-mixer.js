@@ -10,25 +10,59 @@
  * on the unit circle instead of averaging linearly through 0.50 (cyan).
  */
 
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function token(preset, key, name) {
+  const value = preset[key];
+  if (value === undefined) return 0;
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new TypeError(`preset "${name}" ${key} must be a finite number`);
+  }
+  return value;
+}
+
 export function mixAestheticPresets(presets, weights) {
+  if (!isRecord(presets)) {
+    throw new TypeError("presets must be an object");
+  }
+  if (weights !== undefined && weights !== null && !isRecord(weights)) {
+    throw new TypeError("weights must be an object");
+  }
   const keys = Object.keys(presets);
   if (keys.length === 0) {
     return { rounding: 0.18, density: 0.55, hue: 0.22, contrast: 0.12 };
   }
 
-  let totalWeight = 0;
+  // Negative weights clamp to 0, as before. Scaling by the largest weight
+  // first keeps huge and tiny weights in range: 1e308 + 1e308 used to make
+  // the total Infinity and every share 0, and a total under 1e-9 used to
+  // drop the smaller presets entirely.
+  const raw = {};
+  let largest = 0;
   for (const k of keys) {
-    const w = Math.max(0, Number(weights?.[k] ?? 0));
-    totalWeight += w;
+    const value = weights?.[k];
+    if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value))) {
+      throw new TypeError(`weight for "${k}" must be a finite number`);
+    }
+    raw[k] = Math.max(0, value ?? 0);
+    if (raw[k] > largest) largest = raw[k];
   }
 
   const norm = {};
-  if (totalWeight <= 1e-9) {
+  if (largest === 0) {
     norm[keys[0]] = 1.0;
     for (let i = 1; i < keys.length; i++) norm[keys[i]] = 0.0;
   } else {
-    for (const k of keys) {
-      norm[k] = Math.max(0, Number(weights?.[k] ?? 0)) / totalWeight;
+    let total = 0;
+    for (const k of keys) total += raw[k];
+    if (total > 1e-9 && largest <= 1e150) {
+      for (const k of keys) norm[k] = raw[k] / total;
+    } else {
+      let scaledTotal = 0;
+      for (const k of keys) scaledTotal += raw[k] / largest;
+      for (const k of keys) norm[k] = raw[k] / largest / scaledTotal;
     }
   }
 
@@ -41,13 +75,16 @@ export function mixAestheticPresets(presets, weights) {
   for (const k of keys) {
     const w = norm[k];
     const p = presets[k];
-    const hRaw = Number(p.hue ?? p.hue_shift ?? 0);
+    if (!isRecord(p)) {
+      throw new TypeError(`preset "${k}" must be an object`);
+    }
+    const hRaw = p.hue !== undefined ? token(p, "hue", k) : token(p, "hue_shift", k);
     const hUnit = ((hRaw % 1.0) + 1.0) % 1.0;
     const theta = hUnit * Math.PI * 2.0;
 
-    rounding += w * Number(p.rounding ?? 0);
-    density += w * Number(p.density ?? 0);
-    contrast += w * Number(p.contrast ?? 0);
+    rounding += w * token(p, "rounding", k);
+    density += w * token(p, "density", k);
+    contrast += w * token(p, "contrast", k);
     sinSum += w * Math.sin(theta);
     cosSum += w * Math.cos(theta);
   }
@@ -77,14 +114,29 @@ export class AestheticMixer {
   }
 
   setSliceWeight(id, weight) {
-    const slice = this.activeSlices.find((s) => s.id === id);
-    if (slice) slice.weight = Math.max(0, Number(weight) || 0);
+    if (typeof weight !== "number" || !Number.isFinite(weight)) {
+      throw new TypeError("weight must be a finite number");
+    }
+    const slice = Array.isArray(this.activeSlices)
+      ? this.activeSlices.find((s) => isRecord(s) && s.id === id)
+      : undefined;
+    if (!slice) throw new RangeError(`unknown slice "${id}"`);
+    slice.weight = Math.max(0, weight);
   }
 
   calculateUnifiedAestheticVector() {
+    if (!Array.isArray(this.activeSlices)) {
+      throw new TypeError("activeSlices must be an array");
+    }
     const presets = {};
     const weights = {};
     for (const slice of this.activeSlices) {
+      if (!isRecord(slice) || typeof slice.id !== "string" || slice.id === "") {
+        throw new TypeError("each slice needs a non-empty string id");
+      }
+      if (Object.hasOwn(presets, slice.id)) {
+        throw new RangeError(`duplicate slice id "${slice.id}"`);
+      }
       presets[slice.id] = {
         rounding: slice.rounding,
         density: slice.density,

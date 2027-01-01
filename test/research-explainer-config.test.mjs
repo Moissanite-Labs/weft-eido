@@ -3,8 +3,13 @@ import test from "node:test";
 import { mountResearchExplainer } from "../src/research-explainer.js";
 
 // Element stand-ins, so a test can hand mount a config of any shape and read
-// back what was registered, observed, drawn, and written.
-function harness() {
+// back what was registered, observed, drawn, and written. The root answers
+// the selectors the mount reads — [data-stage] as an array, and any
+// [data-name] or [data-name="value"] selector, interpolated ones included,
+// by matching the stand-ins' dataset keys. A root only exposes the controls
+// its config wires: the mount names every control that has no function
+// handler, so a test that mounts no actions reads a root with no button.
+function harness({ action = true } = {}) {
   const previousWindow = globalThis.window;
   const previousObserver = globalThis.ResizeObserver;
   const frames = [];
@@ -47,19 +52,32 @@ function harness() {
     addEventListener(type, handler) {
       button.handlers[type] = handler;
     },
-    removeEventListener() {},
-  };
-  const kpis = {
-    0: { textContent: "start0" },
-    n: { textContent: "start" },
-  };
-  const root = {
-    querySelector: (selector) => {
-      if (selector === "[data-stage]") return canvas;
-      const match = selector.match(/^\[data-kpi="([^"]+)"\]$/);
-      return match ? (kpis[match[1]] ?? null) : null;
+    removeEventListener(type, handler) {
+      if (button.handlers[type] === handler) delete button.handlers[type];
     },
-    querySelectorAll: (selector) => (selector === "[data-action]" ? [button] : []),
+  };
+  const kpiTargets = [
+    { dataset: { kpi: "0" }, textContent: "start0" },
+    { dataset: { kpi: "n" }, textContent: "start" },
+  ];
+  const kpis = { 0: kpiTargets[0], n: kpiTargets[1] };
+  const parts = [canvas, button, ...kpiTargets];
+  const root = {
+    querySelector: (selector) => root.querySelectorAll(selector)[0] ?? null,
+    querySelectorAll: (selector) => {
+      if (selector === "[data-stage]") return [canvas];
+      if (selector === "[data-action]") return action ? [button] : [];
+      const match = selector.match(/^\[data-([a-z-]+)(?:="([^"]*)")?\]$/);
+      if (match) {
+        const key = match[1].replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+        return parts.filter((el) => {
+          const value = el.dataset?.[key];
+          if (value === undefined) return false;
+          return match[2] === undefined || value === match[2];
+        });
+      }
+      return [];
+    },
   };
   const restore = () => {
     globalThis.window = previousWindow;
@@ -69,7 +87,10 @@ function harness() {
 }
 
 test("a config with non-function callbacks fails at mount and wires nothing", () => {
-  const { root, canvas, button, watched, frames, restore } = harness();
+  // A root with no controls: the wiring check names a control whose handler
+  // is not a function before the config shape check runs, so this test reads
+  // a root with no button and asserts the config shape error itself.
+  const { root, canvas, button, watched, frames, restore } = harness({ action: false });
   try {
     assert.throws(
       () =>
@@ -113,7 +134,7 @@ test("a config with non-function callbacks fails at mount and wires nothing", ()
 
 test("a kpis return that is not a plain object fails and writes no readout", () => {
   for (const bad of ["n=2", ["2"], 42, true, new Map([["n", "2"]])]) {
-    const { root, kpis, restore } = harness();
+    const { root, kpis, restore } = harness({ action: false });
     try {
       assert.throws(
         () =>
@@ -149,7 +170,7 @@ test("a kpis return that is not a plain object fails and writes no readout", () 
 });
 
 test("null callbacks and a null kpis return count as absent", () => {
-  const { root, kpis, restore } = harness();
+  const { root, kpis, restore } = harness({ action: false });
   try {
     const handle = mountResearchExplainer(root, {
       initialState: { n: 1 },
