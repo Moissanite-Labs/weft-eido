@@ -251,6 +251,112 @@ test("reduced motion holds without script in both site stylesheets", () => {
   }
 });
 
+test("every motion rule in shipped CSS has a reduced-motion counterpart", () => {
+  // Proposal 3 of #85. The view-transition guard above covers page changes.
+  // This covers the rest of the motion in all four shipped stylesheets:
+  // each live transition, animation, or smooth scroll needs a counterpart
+  // for the same selector turning the same property off, in an
+  // html.reduced-motion class rule or a prefers-reduced-motion block.
+  // A counterpart with no live rule fails too, so neither side can drift.
+  const sheets = [
+    "site/assets/site.css",
+    "site/assets/ecosystem.css",
+    "css/condense.css",
+    "css/reading-weave.css",
+  ];
+  // Split a selector list on top-level commas only.
+  const splitSelectors = (list) => {
+    const out = [];
+    let depth = 0, quote = "", start = 0;
+    for (let i = 0; i < list.length; i++) {
+      const ch = list[i];
+      if (quote) { if (ch === quote) quote = ""; }
+      else if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === "(" || ch === "[") depth++;
+      else if (ch === ")" || ch === "]") depth--;
+      else if (ch === "," && depth === 0) { out.push(list.slice(start, i)); start = i + 1; }
+    }
+    out.push(list.slice(start));
+    return out.map((s) => s.trim().replace(/\s+/g, " ")).filter(Boolean);
+  };
+  // A lone :is(...) stands for each selector inside it, as in the
+  // html.reduced-motion :is(.btn, .chip) counterpart in site.css.
+  const expand = (selector) => {
+    const m = selector.match(/^:is\((.*)\)$/);
+    return m ? splitSelectors(m[1]) : [selector];
+  };
+  // Cut out every block whose header matches, returning the block bodies
+  // and the stylesheet with those blocks removed.
+  const takeBlocks = (css, header) => {
+    const bodies = [];
+    let rest = css, m;
+    while ((m = header.exec(rest))) {
+      const open = m.index + m[0].length - 1;
+      let depth = 0, close = -1;
+      for (let i = open; i < rest.length; i++) {
+        if (rest[i] === "{") depth++;
+        else if (rest[i] === "}" && --depth === 0) { close = i; break; }
+      }
+      assert.ok(close > open, "stylesheet block closes");
+      bodies.push(rest.slice(open + 1, close));
+      rest = rest.slice(0, m.index) + rest.slice(close + 1);
+      header.lastIndex = 0;
+    }
+    return [bodies, rest];
+  };
+  const rules = (css) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .map(([, selector, decl]) => [selector.trim(), decl])
+    .filter(([selector]) => selector && !selector.startsWith("@"));
+  // The motion properties a declaration block sets, split by whether the
+  // values turn motion on or off.
+  const motionProps = (decl) => {
+    const on = [], off = [];
+    for (const part of decl.split(";")) {
+      const m = part.match(/^\s*(transition|animation)(-[a-z]+)?\s*:\s*(.+?)\s*$/);
+      if (m) (m[3] === "none" ? off : on).push(m[1]);
+      const scroll = part.match(/^\s*scroll-behavior\s*:\s*(.+?)\s*$/);
+      if (scroll) (scroll[1] === "smooth" ? on : off).push("scroll-behavior");
+    }
+    return [on, off];
+  };
+  for (const sheet of sheets) {
+    let css = fs.readFileSync(path.join(repo, sheet), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "");
+    const [reduced, afterReduced] = takeBlocks(
+      css, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{/);
+    // Motion inside a no-preference block is already guarded, print rules
+    // never animate on screen, and keyframe steps set no motion property.
+    [, css] = takeBlocks(afterReduced,
+      /@media\s*\(prefers-reduced-motion:\s*no-preference\)\s*\{/);
+    [, css] = takeBlocks(css, /@media\s+print\s*\{/);
+    [, css] = takeBlocks(css, /@keyframes\s+[\w-]+\s*\{/);
+    const live = new Set(), counterparts = new Set();
+    const add = (set, selector, props) => {
+      for (const s of splitSelectors(selector).flatMap(expand)) {
+        for (const p of props) set.add(`${s} | ${p}`);
+      }
+    };
+    for (const body of reduced) {
+      for (const [selector, decl] of rules(body)) {
+        add(counterparts, selector, motionProps(decl)[1]);
+      }
+    }
+    for (const [selector, decl] of rules(css)) {
+      const [on, off] = motionProps(decl);
+      if (selector === "html.reduced-motion" || selector.startsWith("html.reduced-motion ")) {
+        const target = selector === "html.reduced-motion"
+          ? "html" : selector.slice("html.reduced-motion ".length);
+        add(counterparts, target, off);
+      } else {
+        add(live, selector, on);
+      }
+    }
+    assert.ok(live.size >= 1, `${sheet} carries live motion rules`);
+    assert.deepEqual([...counterparts].sort(), [...live].sort(),
+      `${sheet}: every motion rule needs a reduced-motion counterpart, and no counterpart stands alone`);
+  }
+});
+
 test("print uses the light palette and hides screen chrome", () => {
   const css = fs.readFileSync(path.join(siteDir, "assets", "site.css"), "utf8");
   const print = css.match(/@media print \{([\s\S]*)\}\s*$/);
