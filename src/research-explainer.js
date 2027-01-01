@@ -717,21 +717,33 @@ export function mountResearchExplainer(root, config) {
   const render = () => {
     if (destroyed) return;
     currentStage();
-    // Every render checks the readouts again, so a KPI key that appears
+    // Readouts are worked out first, values turned to text included. If the
+    // kpis function throws, or a value cannot be turned to text, the canvas
+    // and every readout keep the last good frame. Clearing first and writing
+    // readouts last left a fresh drawing beside stale numbers, and a value
+    // that failed part way left some readouts new and the rest stale.
+    // Every render also checks the readouts again, so a KPI key that appears
     // or drops in a later state fails at that render and draws nothing.
     const { entries, targets, gaps } = kpiReadouts(state);
     if (gaps.length > 0) {
       throw new Error(`research explainer readouts do not match: ${gaps.join(", ")}`);
     }
+    const readouts = entries.map(([name, value]) => [name, String(value)]);
     const { width, height, ratio } = fitCanvasToDisplaySize(canvas, config.canvasOptions ?? undefined);
     lastBox = { width, height };
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, width, height);
-    config.render?.(ctx, state, { width, height, ratio });
-    for (const [name, value] of entries) {
-      const text = String(value);
-      for (const target of targets.get(name) ?? []) {
-        if (target.textContent !== text) target.textContent = text;
+    try {
+      config.render?.(ctx, state, { width, height, ratio });
+    } finally {
+      // A drawing that throws part way cannot be undone. The readouts can
+      // still match the state, so they are written either way and the error
+      // still reaches the caller. Targets come from the dataset-matched map,
+      // so every target with the name updates.
+      for (const [name, text] of readouts) {
+        for (const target of targets.get(name) ?? []) {
+          if (target.textContent !== text) target.textContent = text;
+        }
       }
     }
   };
@@ -979,9 +991,14 @@ export function mountResearchExplainer(root, config) {
     const start = () => {
       if (reduced?.matches || !config.tick) return;
       const tick = () => {
-        state = config.tick(state, root) ?? state;
-        render();
-        frames.push(window.requestAnimationFrame(tick));
+        try {
+          state = config.tick(state, root) ?? state;
+          render();
+        } finally {
+          // One frame that throws must not end the loop for good. The next
+          // frame is booked either way, and the error still reaches the page.
+          frames.push(window.requestAnimationFrame(tick));
+        }
       };
       frames.push(window.requestAnimationFrame(tick));
     };
