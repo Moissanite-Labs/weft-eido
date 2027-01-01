@@ -136,6 +136,7 @@ test("matched readouts update as before, quote names included", () => {
   const target = element({ kpi: 'a"b' });
   const output = element({ rangeOutput: "radius" });
   const range = element({ range: "radius" });
+  range.type = "range";
   range.min = "0";
   range.max = "2";
   range.value = "1.5";

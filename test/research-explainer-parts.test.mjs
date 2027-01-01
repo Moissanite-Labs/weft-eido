@@ -184,6 +184,9 @@ test("duplicate range names and a stray range element fail, well-shaped parts mo
   activeButton.attrs["aria-pressed"] = "true";
   const group = element({ segmentGroup: "lens" }, [button, activeButton]);
   const input = element({ range: "radius" });
+  // The merged range bounds check reads the input type, so the stand-in
+  // carries type="range" the way a real range input does.
+  input.type = "range";
   h = harness({
     segments: [button, activeButton],
     groups: [group],

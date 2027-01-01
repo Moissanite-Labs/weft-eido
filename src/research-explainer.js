@@ -369,6 +369,37 @@ export function mountResearchExplainer(root, config) {
   if (nameGaps.size > 0) {
     throw new Error(`research explainer names need fixing: ${[...nameGaps].join("; ")}`);
   }
+  // A plain range input crashed the mount: Number("") is 0 for both
+  // bounds, so the first sync threw "min must be < max" after the action,
+  // segment, and range handlers were registered, and those handlers stayed
+  // live with no handle to remove them. Read the bounds the way the browser
+  // does — a missing or non-numeric min counts as 0 and a missing or
+  // non-numeric max counts as 100 — and check every range input before
+  // anything is registered, so a failed check registers no handlers,
+  // observes nothing, and renders nothing.
+  const rangeBound = (raw, fallback) => {
+    const value = Number(raw);
+    return String(raw ?? "").trim() !== "" && Number.isFinite(value) ? value : fallback;
+  };
+  const rangeBounds = (input) => ({
+    min: rangeBound(input.min, 0),
+    max: rangeBound(input.max, 100),
+  });
+  const rangeGaps = [];
+  for (const input of rangeInputs) {
+    const name = input.dataset.range;
+    if (input.type !== "range") {
+      rangeGaps.push(`range "${name}" is a ${input.type || "text"} input, needs type="range"`);
+      continue;
+    }
+    const { min, max } = rangeBounds(input);
+    if (!(min < max)) {
+      rangeGaps.push(`range "${name}" has min ${min} at or above max ${max}`);
+    }
+  }
+  if (rangeGaps.length > 0) {
+    throw new Error(`research explainer range inputs do not fit the wiring: ${rangeGaps.join(", ")}`);
+  }
   let state = config.initialState;
   // The controls on the page are the starting values a reader sees. Feed
   // them through the same functions a press or a move uses, before any
@@ -606,8 +637,10 @@ export function mountResearchExplainer(root, config) {
     for (const input of rangeInputs) {
       const name = input.dataset.range;
       const sync = () => {
-        const min = Number(input.min);
-        const max = Number(input.max);
+        // The bounds are read the way the browser reads them, so a plain
+        // range input with no min or max syncs on the defaults 0 and 100
+        // instead of throwing.
+        const { min, max } = rangeBounds(input);
         const progress = `${rangeProgress(input.value, min, max).toFixed(1)}%`;
         if (input.style.getPropertyValue?.("--progress") !== progress) input.style.setProperty("--progress", progress);
         // Outputs are matched by dataset, so a name carrying a quote still
