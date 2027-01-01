@@ -92,11 +92,11 @@ function initControls() {
   });
   // Slider values are read as the decimal strings they are, so the exact arithmetic sees 3/8, not 0.37500000000000006.
   const fix = (v, d) => Number(v).toFixed(d);
-  inPL?.addEventListener("input", () => { state.pL = fix(controlValue(inPL.value, 0.02, 0.18, Number(state.pL)), 3); state.preset = null; changed(); });
+inPL?.addEventListener("input", () => { state.pL = fix(controlValue(inPL.value, 0.02, 0.18, Number(state.pL)), 3); state.preset = null; changed(); });
   inPH?.addEventListener("input", () => { state.pH = fix(controlValue(inPH.value, 0.22, 0.8, Number(state.pH)), 3); state.preset = null; changed(); });
   inA?.addEventListener("input", () => { state.alpha = fix(controlValue(inA.value, 0, 0.3, Number(state.alpha)), 3); state.preset = null; changed(); });
   inEps?.addEventListener("input", () => { state.eps = controlValue(inEps.value, 0.002, 0.07, state.eps); changed(); });
-  bench?.addEventListener("click", () => { state.eps = EPS_BENCH; if (inEps) inEps.value = "0.0165"; changed(); });
+  bench?.addEventListener("click", () => { if (state.eps === EPS_BENCH) return; state.eps = EPS_BENCH; if (inEps) inEps.value = "0.0165"; changed(); });
   listeners.push(paint);
   toInputs(); paint();
   return { setAlpha(a) { const next = fix(controlValue(a, 0, 0.3, Number(state.alpha)), 3); if (next === state.alpha && state.preset === null) return; state.alpha = next; state.preset = null; toInputs(); changed(); } };
