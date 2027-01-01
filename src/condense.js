@@ -264,7 +264,7 @@ export function validateCondensed(data, options = {}) {
   for (const [id, v] of Object.entries(tldr)) text(`tldr.${id}`, v);
   for (const [id, v] of Object.entries(eli5)) text(`eli5.${id}`, v);
   for (const id of new Set([...Object.keys(heads), ...Object.keys(tldr), ...Object.keys(eli5)])) {
-    const have = [["headings", heads], ["tldr", tldr], ["eli5", eli5]].filter(([, o]) => id in o).map(([k]) => k);
+    const have = [["headings", heads], ["tldr", tldr], ["eli5", eli5]].filter(([, o]) => Object.hasOwn(o, id)).map(([k]) => k);
     if (have.length < 3) out.push(`section ${id}: has ${have.join(", ")} but needs headings, tldr and eli5 to fold`);
   }
 
@@ -295,7 +295,7 @@ export function validateCondensed(data, options = {}) {
     for (const id of new Set([...Object.keys(heads), ...Object.keys(tldr), ...Object.keys(eli5)])) {
       if (!ids.has(id)) out.push(`section ${id}: no section on the page has this id`);
     }
-    if (strict) for (const id of ids) if (!(id in tldr)) out.push(`section ${id}: no summary (it will not fold)`);
+    if (strict) for (const id of ids) if (!Object.hasOwn(tldr, id)) out.push(`section ${id}: no summary (it will not fold)`);
   }
   return out;
 }
@@ -319,15 +319,19 @@ export function skeleton(passages, sections = [], options = {}) {
   }
   const data = { version: 1, levels: LEVELS.slice(0, 4), blocks: {}, headings: {}, tldr: {}, eli5: {} };
   const src = { blocks: {}, sections: {} };
+  // defineProperty, not assignment: a section id of "__proto__" must become an
+  // entry of its own, not the prototype of the group object.
+  const put = (obj, key, value) =>
+    Object.defineProperty(obj, key, { value, enumerable: true, writable: true, configurable: true });
   for (const p of passages) {
-    data.blocks[p.hash] = ["", "", ""];
-    src.blocks[p.hash] = p.text;
+    put(data.blocks, p.hash, ["", "", ""]);
+    put(src.blocks, p.hash, p.text);
   }
   for (const s of sections) {
-    data.headings[s.id] = ["", "", "", "", ""];
-    data.tldr[s.id] = "";
-    data.eli5[s.id] = "";
-    src.sections[s.id] = s.title;
+    put(data.headings, s.id, ["", "", "", "", ""]);
+    put(data.tldr, s.id, "");
+    put(data.eli5, s.id, "");
+    put(src.sections, s.id, s.title);
   }
   if (source) data.source = src;
   return data;
@@ -604,7 +608,7 @@ export function setupCondense(data, reading, options) {
       const id = sectionId(el);
       const h = el.querySelector(heading);
       const heads = data.headings?.[id], tldr = data.tldr?.[id], eli5 = data.eli5?.[id];
-      if (!id || !h || !Array.isArray(heads) || heads.length !== 5 || !tldr || (withEli5 && !eli5)) return null;
+      if (!id || !h || !Array.isArray(heads) || heads.length !== 5 || typeof tldr !== "string" || !tldr || (withEli5 && (typeof eli5 !== "string" || !eli5))) return null;
       const sum = document.createElement("p");
       sum.className = "cx-sum";
       sum.innerHTML = tldr;
