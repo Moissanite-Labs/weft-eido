@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { barycentric, pointFromWeights, projectToSimplex, weightsAt } from "../src/simplex-pad.js";
+import { barycentric, mountSimplexPad, pointFromWeights, projectToSimplex, weightsAt } from "../src/simplex-pad.js";
 
 const A = [110, 18];
 const B = [16, 186];
@@ -36,4 +36,50 @@ test("projectToSimplex normalises and falls back to the first preset for all-zer
   assert.deepEqual(projectToSimplex([2, 2, 0]), [0.5, 0.5, 0]);
   assert.deepEqual(projectToSimplex([0, 0, 0]), [1, 0, 0]);
   assert.deepEqual(projectToSimplex([-1, 1, 0]), [0, 1, 0]);
+});
+
+test("projectToSimplex keeps large finite weights summing to 1", () => {
+  assert.deepEqual(projectToSimplex([1e308, 1e308, 0]), [0.5, 0.5, 0]);
+  assert.deepEqual(projectToSimplex([5e-324, 5e-324, 0]), [0.5, 0.5, 0]);
+  assert.deepEqual(projectToSimplex([1e-13, 0, 0]), [1, 0, 0]);
+});
+
+test("projectToSimplex refuses non-finite and non-number weights", () => {
+  for (const w of [[Infinity, 1, 0], [NaN, 1, 0], ["0.5", true, null], [], "abc", null]) {
+    assert.throws(() => projectToSimplex(w), TypeError);
+  }
+});
+
+test("pointFromWeights refuses a fourth weight and bad points", () => {
+  assert.throws(() => pointFromWeights([1, 1, 1, 97], A, B, C), RangeError);
+  assert.throws(() => pointFromWeights([Infinity, 0, 0], A, B, C), TypeError);
+  assert.throws(() => pointFromWeights([1, 0, 0], ["110", 18], B, C), TypeError);
+});
+
+test("barycentric refuses non-finite and non-number points", () => {
+  assert.throws(() => barycentric([NaN, 0], A, B, C), TypeError);
+  assert.throws(() => barycentric(["110", "18"], A, B, C), TypeError);
+  assert.throws(() => barycentric([110], A, B, C), TypeError);
+  assert.throws(() => barycentric([110, 18, 0], A, B, C), TypeError);
+});
+
+test("barycentric does not depend on the size of the triangle", () => {
+  assert.ok(close(barycentric([0, 0], [0, 0], [1e-7, 0], [0, 1e-7]), [1, 0, 0]));
+  assert.ok(close(barycentric([0, 0], [0, 0], [1e308, 0], [0, 1e308]), [1, 0, 0]));
+  assert.throws(() => barycentric([0, 0], [0, 0], [1, 1], [2, 2]), /degenerate triangle/);
+});
+
+test("weightsAt refuses a non-finite pointer instead of snapping to a vertex", () => {
+  assert.throws(() => weightsAt([NaN, NaN], A, B, C), TypeError);
+  assert.throws(() => weightsAt([Infinity, 0], A, B, C), TypeError);
+});
+
+test("mountSimplexPad refuses bad options before touching the document", () => {
+  const host = { appendChild() {} };
+  assert.throws(() => mountSimplexPad(null, { labels: ["a", "b", "c"] }), TypeError);
+  assert.throws(() => mountSimplexPad(host, { labels: ["a", "b"] }), TypeError);
+  assert.throws(() => mountSimplexPad(host, { labels: ["a", "b", 3] }), TypeError);
+  assert.throws(() => mountSimplexPad(host, { labels: ["a", "b", "c"], weights: [1, 0] }), RangeError);
+  assert.throws(() => mountSimplexPad(host, { labels: ["a", "b", "c"], hues: [NaN] }), TypeError);
+  assert.throws(() => mountSimplexPad(host, { labels: ["a", "b", "c"], onChange: "x" }), TypeError);
 });
