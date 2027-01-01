@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   WEAVE, clamp01, smoothstep, countWords, isReadable, dwellNeeded, readReward, skipPenalty,
@@ -163,6 +164,210 @@ test("links drift only at high scores, are capped, and settle when the cursor is
   assert.ok(moving[0] > 14, "pushed away from the cursor on the right");
   const settled = linkOffset({ ...input, still: 2 }, motionLevels(1));
   assert.ok(Math.hypot(...settled) < Math.hypot(...moving) * 0.3);
+});
+
+test("the frame loop rests while the effects are off and wakes when they return", () => {
+  const src = readFileSync(new URL("../src/reading-weave.js", import.meta.url), "utf8");
+  // The loop state is declared before the panel, so setOff can rest or wake it.
+  assert.ok(src.indexOf("let last = 0, raf = 0") < src.indexOf("const setOff"));
+  // Switching off cancels the pending frame; switching on wakes the loop.
+  assert.match(src, /if \(v\) stopLoop\(\); else wakeLoop\(\);/);
+  assert.match(src, /function stopLoop\(\) \{\s+cancelAnimationFrame\(raf\);\s+raf = 0;\s+last = 0;\s+\}/);
+  // Waking refuses while off or destroyed, never double-schedules, and resets
+  // the step clock so time spent off is not credited as reading.
+  assert.match(src, /function wakeLoop\(\) \{\s+if \(dead \|\| off \|\| raf\) return;\s+last = 0;\s+raf = requestAnimationFrame\(frame\);\s+\}/);
+  // A frame that runs while off schedules nothing after it.
+  assert.match(src, /function frame\(t\) \{\s+raf = 0;\s+if \(dead \|\| off\) return;/);
+  assert.match(src, /if \(!dead && !off\) raf = requestAnimationFrame\(frame\);/);
+});
+
+// Mount with a fake frame queue, motion setting, and panel, so the loop
+// lifecycle runs without a browser. flush(t) runs the pending frame at
+// time t, if any. click(selector) fires the panel button handler.
+function mountWithFakeFrames(options = {}, { storedOff = false, search = "" } = {}) {
+  let nextId = 1;
+  const pending = new Map();
+  const reduced = {
+    matches: false,
+    listeners: new Set(),
+    addEventListener: (type, fn) => reduced.listeners.add(fn),
+    removeEventListener: (type, fn) => reduced.listeners.delete(fn),
+  };
+  const stub = () => {
+    let text = "";
+    const el = {
+      hidden: false,
+      textWrites: 0,
+      get textContent() { return text; },
+      set textContent(value) { el.textWrites += 1; text = value; },
+      innerHTML: "",
+      className: "",
+      width: 0,
+      height: 0,
+      style: { setProperty() {}, removeProperty() {} },
+      classList: { add() {}, remove() {}, toggle() {} },
+      handlers: {},
+      addEventListener(type, fn) { el.handlers[type] = fn; },
+      removeEventListener() {},
+      setAttribute() {},
+      append() {},
+      remove() {},
+      focus() {},
+      getContext: () => ({}),
+      getBoundingClientRect: () => ({ left: 0, top: 0, bottom: 0, width: 0, height: 0 }),
+      closest: () => null,
+      querySelector: () => null,
+    };
+    return el;
+  };
+  const panelParts = new Map();
+  const panelRoot = stub();
+  panelRoot.querySelector = (selector) => {
+    if (!panelParts.has(selector)) panelParts.set(selector, stub());
+    return panelParts.get(selector);
+  };
+  const blocks = [0, 1, 2].map(() => {
+    const el = stub();
+    el.textContent = "one two three four five six seven eight nine ten";
+    return el;
+  });
+  const store = new Map(storedOff ? [["eido-weave-off", "1"]] : []);
+  const fakeWindow = {
+    matchMedia: () => reduced,
+    location: { search },
+    scrollX: 0,
+    scrollY: 0,
+    innerWidth: 1000,
+    innerHeight: 800,
+    devicePixelRatio: 1,
+    addEventListener() {},
+    removeEventListener() {},
+    getComputedStyle: () => ({ position: "static", getPropertyValue: () => "" }),
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, v),
+      removeItem: (k) => store.delete(k),
+    },
+  };
+  const fakeDocument = {
+    defaultView: fakeWindow,
+    documentElement: stub(),
+    body: stub(),
+    activeElement: null,
+    createElement: (tag) => (tag === "div" ? panelRoot : stub()),
+    createTextNode: (text) => ({ textContent: text }),
+  };
+  const root = { querySelectorAll: () => blocks };
+  const saved = {};
+  for (const name of ["document", "window", "Element", "IntersectionObserver", "requestAnimationFrame", "cancelAnimationFrame"]) {
+    saved[name] = globalThis[name];
+  }
+  globalThis.document = fakeDocument;
+  globalThis.window = fakeWindow;
+  globalThis.Element = class {};
+  globalThis.IntersectionObserver = class { observe() {} disconnect() {} };
+  globalThis.requestAnimationFrame = (cb) => {
+    const id = nextId;
+    nextId += 1;
+    pending.set(id, cb);
+    return id;
+  };
+  globalThis.cancelAnimationFrame = (id) => pending.delete(id);
+  try {
+    const handle = setupReadingWeave({ root, motion: false, panel: true, params: false, ...options });
+    return {
+      handle,
+      pending,
+      debug: () => panelParts.get(".attn-debug"),
+      click(selector) { panelParts.get(selector).handlers.click(); },
+      flush(t) {
+        const entry = [...pending.entries()][0];
+        if (!entry) return false;
+        pending.delete(entry[0]);
+        entry[1](t);
+        return true;
+      },
+      restore() {
+        for (const [name, value] of Object.entries(saved)) {
+          if (value === undefined) delete globalThis[name];
+          else globalThis[name] = value;
+        }
+      },
+    };
+  } catch (error) {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete globalThis[name];
+      else globalThis[name] = value;
+    }
+    throw error;
+  }
+}
+
+test("a stored off choice rests, switching on wakes, switching off rests again", () => {
+  const mounted = mountWithFakeFrames({}, { storedOff: true });
+  try {
+    assert.equal(mounted.pending.size, 0);
+    assert.equal(mounted.flush(1000), false);
+    mounted.click(".attn-on");
+    assert.equal(mounted.pending.size, 1);
+    assert.equal(mounted.flush(1000), true);
+    assert.equal(mounted.pending.size, 1);
+    assert.equal(mounted.flush(1016), true);
+    assert.equal(mounted.pending.size, 1);
+    mounted.click(".attn-x");
+    assert.equal(mounted.pending.size, 0);
+    assert.equal(mounted.flush(1032), false);
+    mounted.click(".attn-on");
+    assert.equal(mounted.pending.size, 1);
+    mounted.handle.destroy();
+    assert.equal(mounted.pending.size, 0);
+    mounted.handle.destroy();
+    assert.equal(mounted.pending.size, 0);
+  } finally {
+    mounted.handle.destroy();
+    mounted.restore();
+  }
+});
+
+test("destroy from inside onChange queues nothing after the frame", () => {
+  let mounted;
+  mounted = mountWithFakeFrames({
+    pin: 0.5,
+    onChange: () => mounted.handle.destroy(),
+  });
+  try {
+    assert.equal(mounted.pending.size, 1);
+    assert.equal(mounted.flush(1000), true);
+    assert.equal(mounted.pending.size, 1);
+    assert.equal(mounted.flush(1016), true);
+    assert.equal(mounted.pending.size, 0);
+    assert.equal(mounted.flush(1032), false);
+  } finally {
+    mounted.handle.destroy();
+    mounted.restore();
+  }
+});
+
+test("the debug line is written only when its text changes", () => {
+  const mounted = mountWithFakeFrames({ pin: 0.5, params: true }, { search: "?attn" });
+  try {
+    const dbg = mounted.debug();
+    assert.match(dbg.textContent, /restless 0\.50 \(pinned\)/);
+    const writes = dbg.textWrites;
+    assert.equal(mounted.flush(1000), true);
+    assert.equal(mounted.flush(1016), true);
+    assert.equal(mounted.flush(1032), true);
+    assert.equal(dbg.textWrites, writes, "still frames write no debug text");
+    mounted.handle.pin(0.75);
+    assert.equal(mounted.flush(1048), true);
+    assert.equal(dbg.textWrites, writes + 1);
+    assert.match(dbg.textContent, /restless 0\.75 \(pinned\)/);
+    assert.equal(mounted.flush(1064), true);
+    assert.equal(dbg.textWrites, writes + 1);
+  } finally {
+    mounted.handle.destroy();
+    mounted.restore();
+  }
 });
 
 test("bad inputs are refused instead of poisoning the score", () => {
