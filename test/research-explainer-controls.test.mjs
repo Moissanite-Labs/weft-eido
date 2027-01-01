@@ -156,6 +156,11 @@ test("a repeat segment press rests and a switch writes only changed buttons", ()
     // No-op range handler: the merged unwired check fails the mount
     // while the range input in the root has no function handler.
     range: (state) => state,
+    // No-op KPI function matching the root's data-kpi targets: the
+    // merged readout check fails the mount while a present target has
+    // no value. The targets already read "0", so the write guard keeps
+    // them untouched and this test's assertions are unaffected.
+    kpis: () => ({ commits: "0" }),
     render: () => { renders += 1; },
   });
   try {
@@ -194,6 +199,11 @@ test("range sync updates every output and writes only on a change", () => {
     // No-op segment handler: the merged unwired check fails the mount
     // while the segment group in the root has no function handler.
     segment: (state) => state,
+    // No-op KPI function matching the root's data-kpi targets: the
+    // merged readout check fails the mount while a present target has
+    // no value. The targets already read "0", so the write guard keeps
+    // them untouched and this test's assertions are unaffected.
+    kpis: () => ({ commits: "0" }),
     render: () => { renders += 1; },
   });
   try {

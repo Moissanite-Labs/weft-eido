@@ -10,8 +10,9 @@ function element(dataset = {}) {
     textContent: "start",
     listeners: {},
     style: { setProperty: (name, value) => { el.progress = value; } },
-    classList: { toggle: () => {} },
+    classList: { toggle: () => {}, contains: () => false },
     setAttribute: () => {},
+    getAttribute: () => null,
     addEventListener(type, fn) {
       (el.listeners[type] ??= []).push(fn);
     },
@@ -51,10 +52,16 @@ function harness({ targets = [], outputs = [], ranges = [], actions = [] } = {})
   };
   const root = {
     querySelector: (selector) => (selector === "[data-stage]" ? canvas : null),
+    // The merged mount reads the stage through querySelectorAll and
+    // checks every control name and part, so the stand-in answers each
+    // selector from the same element lists. A range input answers both
+    // "input[data-range]" and "[data-range]" so the parts check sees it
+    // as a wired range input.
     querySelectorAll: (selector) => {
+      if (selector === "[data-stage]") return [canvas];
       if (selector === "[data-kpi]") return targets;
       if (selector === "[data-range-output]") return outputs;
-      if (selector === "input[data-range]") return ranges;
+      if (selector === "input[data-range]" || selector === "[data-range]") return ranges;
       if (selector === "[data-action]") return actions;
       return [];
     },
