@@ -56,7 +56,15 @@ function harness() {
   const button = element({ action: "step" });
   const root = {
     querySelector: (selector) => (selector === "[data-stage]" ? canvas : null),
-    querySelectorAll: (selector) => (selector === "[data-action]" ? [button] : []),
+    // The mount reads the stage through querySelectorAll("[data-stage]")
+    // and every control through its own selector, so the stand-in answers
+    // each one; a root with one stage and one action button has no
+    // segment groups, ranges, outputs, or KPI targets.
+    querySelectorAll: (selector) => {
+      if (selector === "[data-stage]") return [canvas];
+      if (selector === "[data-action]") return [button];
+      return [];
+    },
   };
   return {
     root,
@@ -149,6 +157,10 @@ test("a resize callback renders only when the canvas backing size changed", () =
     let renders = 0;
     const handle = mountResearchExplainer(h.root, {
       initialState: {},
+      // The root carries an action button, so the mount's unwired check
+      // needs a function handler for it before the resize behavior is
+      // reached.
+      actions: { step: (state) => state },
       render: () => { renders += 1; },
     });
     assert.equal(renders, 1);
