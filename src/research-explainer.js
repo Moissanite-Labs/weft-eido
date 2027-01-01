@@ -340,8 +340,57 @@ function checkExplainerConfig(config) {
   }
 }
 
+const EXPLAINER_CONFIG_KEYS = [
+  "initialState",
+  "actions",
+  "segment",
+  "range",
+  "kpis",
+  "render",
+  "tick",
+  "canvasOptions",
+];
+
+/**
+ * Check the config keys before anything is wired. A mistyped key, such as
+ * `kpi` for `kpis` or `onTick` for `tick`, otherwise mounts clean while the
+ * readout stays stale, the button stays dead, or the loop never starts, with
+ * no error naming the key. Only own enumerable string keys are checked: a
+ * non-enumerable key and a symbol key cannot be a mistyped option name. The
+ * values under known keys are not checked here.
+ */
+function checkExplainerConfigKeys(config) {
+  if (config === null || typeof config !== "object") return;
+  const gaps = [];
+  for (const key of Object.keys(config)) {
+    if (!EXPLAINER_CONFIG_KEYS.includes(key)) {
+      gaps.push(`unknown key "${key}"`);
+    }
+  }
+  const canvasOptions = config.canvasOptions;
+  if (
+    canvasOptions !== null &&
+    typeof canvasOptions === "object" &&
+    !Array.isArray(canvasOptions)
+  ) {
+    for (const key of Object.keys(canvasOptions)) {
+      if (key !== "maxPixelRatio") {
+        gaps.push(`unknown canvasOptions key "${key}"`);
+      }
+    }
+  }
+  if (gaps.length > 0) {
+    throw new TypeError(
+      `research explainer config: ${gaps.join("; ")} ` +
+        `(known keys: ${EXPLAINER_CONFIG_KEYS.join(", ")}; ` +
+        `known canvasOptions keys: maxPixelRatio)`,
+    );
+  }
+}
+
 /** Mount actions, segmented buttons and live values inside `root`. */
 export function mountResearchExplainer(root, config) {
+  checkExplainerConfigKeys(config);
   // Parts outside the wiring stay silent: a segment button with no
   // group is dead, a second stage canvas stays blank, and two range
   // inputs with one name fight over one output. Check the parts
