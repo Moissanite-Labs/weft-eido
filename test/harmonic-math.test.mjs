@@ -83,3 +83,58 @@ test("rule 90 from one cell draws Pascal's triangle mod 2", () => {
   for (let i = 0; i < 4; i += 1) row = H.caStep(row, 90);
   assert.deepEqual([...row.slice(4, 13)], [1, 0, 0, 0, 0, 0, 0, 0, 1]);
 });
+
+test("bad shapes are refused at the door instead of loading as numbers", () => {
+  assert.throws(() => H.cents("2"), TypeError);
+  assert.throws(() => H.cents(0), RangeError);
+  assert.throws(() => H.wavelength(-440), RangeError);
+  assert.throws(() => H.gcd(2.5, 1), RangeError);
+  assert.throws(() => H.gcd("6", 4), TypeError);
+  assert.equal(H.lcm(0, 5), 0);
+  assert.equal(H.lcm(-4, 6), 12);
+  assert.throws(() => H.rng("5"), TypeError);
+  assert.throws(() => H.rng(2.5), RangeError);
+  assert.throws(() => H.gaussian(() => 2), RangeError);
+  assert.throws(() => H.gaussian(() => 0), RangeError);
+  assert.throws(() => H.nearestRatio(1.5, 0), RangeError);
+  assert.throws(() => H.nearestRatio(1.5, "16"), TypeError);
+  assert.equal(H.intervalName("3", "2"), null);
+  assert.throws(() => H.partials(-220, 2), RangeError);
+  assert.throws(() => H.partials(220, 2.5), RangeError);
+  assert.throws(() => H.pairRoughness("100", 200, 1, 1), TypeError);
+  assert.throws(() => H.dyadRoughness(H.partials(220, 2), -1), RangeError);
+  assert.throws(() => H.minima([1], [0, 1, 0]), RangeError);
+  assert.throws(() => H.minima([1, 2, 3], [2, 1, 2], { depth: NaN }), TypeError);
+  assert.throws(() => H.lorentzianFrequencies(2.5), RangeError);
+  assert.throws(() => H.lorentzianFrequencies(3, -1), RangeError);
+  assert.throws(() => H.orderParameter([]), RangeError);
+  assert.throws(() => H.windingNumber(0.5, 1, 0), RangeError);
+  assert.throws(() => H.halvorsen([1, 2]), RangeError);
+  assert.throws(() => H.rk4(() => [1], [0, 0], 1), RangeError);
+  assert.throws(() => H.plateFrequency(0, 1, 20), RangeError);
+  assert.throws(() => H.plateFrequency(1.5, 1, 20), RangeError);
+  assert.throws(() => H.plateModes(20, 2.5, 2), RangeError);
+  assert.throws(() => H.plateResponse(H.plateModes(20, 1, 1), 100, 2.5, 2), RangeError);
+  assert.throws(() => H.plateResponse(H.plateModes(20, 1, 1), 100, 2, 2, 0), RangeError);
+  assert.throws(() => H.makeProvenance(2.5), RangeError);
+  assert.throws(() => H.caStep(new Uint8Array([0, 1, 0]), 256), RangeError);
+  assert.throws(() => H.caStep(new Uint8Array([2, 0, 0]), 90), RangeError);
+  assert.throws(() => H.caStep("010", 90), TypeError);
+  assert.throws(() => H.mechanismFreqs({}), TypeError);
+  assert.throws(() => H.mechanismFreqs({ ratios: ["2"], root: 55 }), TypeError);
+});
+
+test("a refused Kuramoto step leaves the phases untouched", () => {
+  const th = new Float64Array([0, 1]);
+  assert.throws(() => H.kuramotoStep(th, [0], 1, 0.1), RangeError);
+  assert.deepEqual([...th], [0, 1]);
+  assert.throws(() => H.kuramotoStep(th, [0, NaN], 1, 0.1), TypeError);
+  assert.deepEqual([...th], [0, 1]);
+});
+
+test("cosine holds at very large and very small scales", () => {
+  assert.equal(H.cosine([1e308], [1e308]), 1);
+  assert.equal(H.cosine([1e-200], [1e-200]), 1);
+  assert.throws(() => H.cosine([1], [1, 2]), RangeError);
+  assert.throws(() => H.cosine([0], [1]), RangeError);
+});

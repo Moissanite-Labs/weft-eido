@@ -31,12 +31,49 @@ export function rangeProgress(value, min, max) {
   return ((v - min) / (max - min)) * 100;
 }
 
+// formatMetric trusted its options. A fractional precision truncated
+// in silence, a string or boolean precision coerced, and null or NaN
+// printed zero decimal places. An out-of-range precision threw from
+// inside toFixed, naming no argument, and a non-finite value returned
+// "n/a" before any of that was reached. A mistyped key was dropped, so
+// the readout printed at the default precision. A small negative value
+// that rounds to zero kept its minus sign and printed "-0.000".
+// Options are now checked by name before the value, and a rounded
+// zero prints without a minus sign.
+const FORMAT_METRIC_KEYS = ["precision", "signed", "suffix"];
+
 export function formatMetric(value, options = {}) {
-  const { precision = 3, signed = false, suffix = "" } = options;
+  const opts = options ?? {};
+  if (typeof opts !== "object" || Array.isArray(opts)) {
+    throw new TypeError("formatMetric: options must be a plain object");
+  }
+  const proto = Object.getPrototypeOf(opts);
+  if (proto !== Object.prototype && proto !== null) {
+    throw new TypeError("formatMetric: options must be a plain object");
+  }
+  const unknown = Object.keys(opts).filter((key) => !FORMAT_METRIC_KEYS.includes(key));
+  if (unknown.length > 0) {
+    throw new TypeError(
+      `formatMetric: unknown option${unknown.length > 1 ? "s" : ""} ${unknown.join(", ")}; known options are ${FORMAT_METRIC_KEYS.join(", ")}`,
+    );
+  }
+  const precision = opts.precision ?? 3;
+  if (!Number.isInteger(precision) || precision < 0 || precision > 100) {
+    throw new RangeError("formatMetric: precision must be an integer between 0 and 100");
+  }
+  const signed = opts.signed ?? false;
+  if (typeof signed !== "boolean") {
+    throw new TypeError("formatMetric: signed must be a boolean");
+  }
+  const suffix = opts.suffix ?? "";
+  if (typeof suffix !== "string") {
+    throw new TypeError("formatMetric: suffix must be a string");
+  }
   if (!Number.isFinite(value)) return "n/a";
   const normalized = Math.abs(value) < 10 ** -(precision + 1) ? 0 : value;
   const text = Math.abs(normalized).toFixed(precision);
-  if (normalized < 0) return `-${text}${suffix}`;
+  const roundsToZero = /^0(\.0+)?$/.test(text);
+  if (normalized < 0 && !roundsToZero) return `-${text}${suffix}`;
   return `${signed ? "+" : ""}${text}${suffix}`;
 }
 
@@ -44,29 +81,67 @@ function copyMatrix(matrix) {
   return matrix.map((row) => row.slice());
 }
 
-export function matrixDisplacement(before, after) {
-  if (before.length !== after.length) throw new RangeError("matrices must have the same row count");
-  let sum = 0;
-  for (let i = 0; i < before.length; i += 1) {
-    if (before[i].length !== after[i].length) throw new RangeError("matrices must have the same column count");
-    for (let j = 0; j < before[i].length; j += 1) {
-      const d = after[i][j] - before[i][j];
-      sum += d * d;
+// The two matrix norms trusted their inputs. coreDrift truncated and
+// clamped coreRows in silence, so a fractional or negative count read
+// 0 for a core that had moved, printed as 0.000000. It checked no
+// shape, so a wider after row had cells ignored and a narrower one
+// read NaN. Both norms coerced string entries and squared each
+// difference, so a large finite difference overflowed to Infinity.
+// Shape, entries, and coreRows are now checked by name, and the norm
+// accumulates with Math.hypot.
+function checkMatrices(name, before, after) {
+  for (const [label, matrix] of [
+    ["before", before],
+    ["after", after],
+  ]) {
+    if (!Array.isArray(matrix)) {
+      throw new TypeError(`${name}: ${label} must be an array of array rows`);
+    }
+    for (let i = 0; i < matrix.length; i += 1) {
+      if (!Array.isArray(matrix[i])) {
+        throw new TypeError(`${name}: ${label}[${i}] must be an array row`);
+      }
+      for (let j = 0; j < matrix[i].length; j += 1) {
+        const value = matrix[i][j];
+        if (typeof value !== "number" || !Number.isFinite(value)) {
+          throw new TypeError(`${name}: ${label}[${i}][${j}] must be a finite number`);
+        }
+      }
     }
   }
-  return Math.sqrt(sum);
+  if (before.length !== after.length) {
+    throw new RangeError(`${name}: matrices must have the same row count`);
+  }
+  for (let i = 0; i < before.length; i += 1) {
+    if (before[i].length !== after[i].length) {
+      throw new RangeError(`${name}: matrices must have the same column count in row ${i}`);
+    }
+  }
+}
+
+function matrixNorm(before, after, rows) {
+  let norm = 0;
+  for (let i = 0; i < rows; i += 1) {
+    for (let j = 0; j < before[i].length; j += 1) {
+      norm = Math.hypot(norm, after[i][j] - before[i][j]);
+    }
+  }
+  return norm;
+}
+
+export function matrixDisplacement(before, after) {
+  checkMatrices("matrixDisplacement", before, after);
+  return matrixNorm(before, after, before.length);
 }
 
 export function coreDrift(before, after, coreRows) {
-  const rows = clamp(Math.trunc(coreRows), 0, before.length);
-  let sum = 0;
-  for (let i = 0; i < rows; i += 1) {
-    for (let j = 0; j < before[i].length; j += 1) {
-      const d = after[i][j] - before[i][j];
-      sum += d * d;
-    }
+  checkMatrices("coreDrift", before, after);
+  if (!Number.isInteger(coreRows) || coreRows < 0 || coreRows > before.length) {
+    throw new RangeError(
+      `coreDrift: coreRows must be an integer between 0 and ${before.length}`,
+    );
   }
-  return Math.sqrt(sum);
+  return matrixNorm(before, after, coreRows);
 }
 
 /**
@@ -99,8 +174,51 @@ export function makeToyCell(seed = 20261112, options = {}) {
   });
 }
 
+// The cell shape was trusted. coreRows 0 let the core move, a NaN
+// entry was accepted with a NaN displacement, and bad fields coerced
+// or threw property errors naming no field. The shape makeToyCell
+// builds is now checked by name before a step or a metrics read.
+function checkToyCell(cell) {
+  if (!cell || typeof cell !== "object" || Array.isArray(cell)) {
+    throw new TypeError("cell must be an object");
+  }
+  if (!Number.isInteger(cell.seed) || cell.seed < 0 || cell.seed > 4294967295) {
+    throw new TypeError("cell.seed must be an integer between 0 and 4294967295");
+  }
+  if (!Number.isInteger(cell.size) || cell.size < 4) {
+    throw new TypeError("cell.size must be an integer of at least 4");
+  }
+  if (!Number.isInteger(cell.coreRows) || cell.coreRows < 1 || cell.coreRows >= cell.size) {
+    throw new TypeError("cell.coreRows must be an integer between 1 and cell.size - 1");
+  }
+  for (const field of ["accepted", "rejected"]) {
+    if (!Number.isInteger(cell[field]) || cell[field] < 0) {
+      throw new TypeError(`cell.${field} must be an integer of at least 0`);
+    }
+  }
+  if (!Number.isFinite(cell.displacement) || cell.displacement < 0) {
+    throw new TypeError("cell.displacement must be a finite number of at least 0");
+  }
+  if (!Array.isArray(cell.matrix) || cell.matrix.length !== cell.size) {
+    throw new TypeError("cell.matrix must be an array of cell.size rows");
+  }
+  for (let i = 0; i < cell.size; i += 1) {
+    const row = cell.matrix[i];
+    if (!Array.isArray(row) || row.length !== cell.size) {
+      throw new TypeError(`cell.matrix[${i}] must be an array of cell.size entries`);
+    }
+    for (let j = 0; j < cell.size; j += 1) {
+      if (!Number.isFinite(row[j])) {
+        throw new TypeError(`cell.matrix[${i}][${j}] must be a finite number`);
+      }
+    }
+  }
+  return cell;
+}
+
 /** One deterministic A/B perturbation. The core rows stay untouched by construction. */
 export function stepToyCell(cell, options = {}) {
+  checkToyCell(cell);
   const radius = clamp(Number(options.radius ?? 1.2), 0.05, 3);
   const novelty = clamp(Number(options.novelty ?? 0.35), 0, 1);
   const after = copyMatrix(cell.matrix);
@@ -131,6 +249,7 @@ export function stepToyCell(cell, options = {}) {
 }
 
 export function toyCellMetrics(cell) {
+  checkToyCell(cell);
   return {
     displacement: cell.displacement,
     coreRows: cell.coreRows,
@@ -144,43 +263,234 @@ export function toyCellMetrics(cell) {
 export function fitCanvasToDisplaySize(canvas, options = {}) {
   const maxPixelRatio = clamp(Number(options.maxPixelRatio ?? 2), 1, 4);
   const ratio = clamp(window.devicePixelRatio || 1, 1, maxPixelRatio);
+  // The client size was trusted. NaN and Infinity sizes were assigned
+  // to the canvas and returned, bad sizes coerced, and a canvas that
+  // capped the size still reported the requested size. The size is
+  // now checked by name, and the return reads the canvas back.
+  if (!canvas || typeof canvas !== "object") {
+    throw new TypeError("canvas must be an object");
+  }
+  for (const field of ["clientWidth", "clientHeight"]) {
+    if (!Number.isFinite(canvas[field]) || canvas[field] < 0) {
+      throw new TypeError(`canvas.${field} must be a finite number of at least 0`);
+    }
+  }
   const width = Math.max(1, Math.floor(canvas.clientWidth * ratio));
   const height = Math.max(1, Math.floor(canvas.clientHeight * ratio));
+  if (!Number.isFinite(width)) {
+    throw new RangeError("canvas.clientWidth is too large to fit at this pixel ratio");
+  }
+  if (!Number.isFinite(height)) {
+    throw new RangeError("canvas.clientHeight is too large to fit at this pixel ratio");
+  }
   if (canvas.width !== width) canvas.width = width;
   if (canvas.height !== height) canvas.height = height;
-  return { width, height, ratio };
+  return { width: canvas.width, height: canvas.height, ratio };
 }
 
 /** Mount actions, segmented buttons and live values inside `root`. */
 export function mountResearchExplainer(root, config) {
-  const canvas = root.querySelector("[data-stage]");
-  if (!canvas) throw new Error("research explainer needs a [data-stage] canvas");
+  // Parts outside the wiring stay silent: a segment button with no
+  // group is dead, a second stage canvas stays blank, and two range
+  // inputs with one name fight over one output. Check the parts
+  // before registering anything.
+  const stages = [...root.querySelectorAll("[data-stage]")];
+  if (stages.length === 0) throw new Error("research explainer needs a [data-stage] canvas");
+  const segmentGroups = [...root.querySelectorAll("[data-segment-group]")].map((group) => ({
+    group,
+    name: group.dataset.segmentGroup,
+    buttons: [...group.querySelectorAll("button[data-segment]")],
+  }));
+  const rangeInputs = [...root.querySelectorAll("input[data-range]")];
+  const partGaps = [];
+  if (stages.length > 1) partGaps.push(`${stages.length} [data-stage] elements, needs exactly one`);
+  if (typeof stages[0].getContext !== "function") {
+    partGaps.push("[data-stage] is not a canvas");
+  }
+  const groupedButtons = new Map();
+  for (const { buttons } of segmentGroups) {
+    for (const button of buttons) groupedButtons.set(button, (groupedButtons.get(button) ?? 0) + 1);
+  }
+  for (const element of root.querySelectorAll("[data-segment]")) {
+    const homes = groupedButtons.get(element) ?? 0;
+    if (homes === 0) {
+      partGaps.push(`segment "${element.dataset.segment}" sits in no group`);
+    } else if (homes > 1) {
+      partGaps.push(`segment "${element.dataset.segment}" sits in ${homes} groups`);
+    }
+  }
+  const wiredRanges = new Set(rangeInputs);
+  for (const element of root.querySelectorAll("[data-range]")) {
+    if (!wiredRanges.has(element)) {
+      partGaps.push(`range "${element.dataset.range}" is not a range input`);
+    }
+  }
+  const seenRangeNames = new Set();
+  for (const input of rangeInputs) {
+    const name = input.dataset.range;
+    if (seenRangeNames.has(name)) {
+      const gap = `range "${name}" appears more than once`;
+      if (!partGaps.includes(gap)) partGaps.push(gap);
+    }
+    seenRangeNames.add(name);
+  }
+  if (partGaps.length > 0) {
+    throw new Error(`research explainer parts do not fit the wiring: ${partGaps.join(", ")}`);
+  }
+  const canvas = stages[0];
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("could not acquire a 2D canvas context");
+  // Names are used as written, so a blank name wires a dead control and
+  // a padded name reaches the host with its padding. Reject both at
+  // mount instead of trimming, which would change the name a host
+  // compares against and could collide two names. A space inside a
+  // name is fine. The check runs before anything is registered, so a
+  // failed mount leaves no handlers behind.
+  const nameGaps = new Set();
+  const checkName = (kind, value) => {
+    if (typeof value !== "string" || value.trim() === "") {
+      nameGaps.add(`${kind} name is blank`);
+    } else if (value !== value.trim()) {
+      nameGaps.add(`${kind} name ${JSON.stringify(value)} has leading or trailing space`);
+    }
+  };
+  for (const el of root.querySelectorAll("[data-action]")) checkName("data-action", el.dataset.action);
+  for (const el of root.querySelectorAll("[data-segment-group]")) {
+    checkName("data-segment-group", el.dataset.segmentGroup);
+  }
+  for (const el of root.querySelectorAll("[data-segment]")) checkName("data-segment", el.dataset.segment);
+  for (const el of root.querySelectorAll("[data-range]")) checkName("data-range", el.dataset.range);
+  for (const el of root.querySelectorAll("[data-range-output]")) {
+    checkName("data-range-output", el.dataset.rangeOutput);
+  }
+  for (const el of root.querySelectorAll("[data-kpi]")) checkName("data-kpi", el.dataset.kpi);
+  if (nameGaps.size > 0) {
+    throw new Error(`research explainer names need fixing: ${[...nameGaps].join("; ")}`);
+  }
   let state = config.initialState;
+  // The controls on the page are the starting values a reader sees. Feed
+  // them through the same functions a press or a move uses, before any
+  // handler is registered and before the first render, so the state, the
+  // sliders, and the active segment button agree from the start. A group
+  // with no active button makes no call. If several buttons in one group
+  // carry the active mark, the last one wins. A handler that is not a
+  // function is named by the wiring check below, so the feeding skips it
+  // here instead of failing on the call.
+  if (typeof config.segment === "function") {
+    for (const group of root.querySelectorAll("[data-segment-group]")) {
+      for (const button of group.querySelectorAll("button[data-segment]")) {
+        if (button.classList?.contains("is-active")) {
+          state =
+            config.segment(state, group.dataset.segmentGroup, button.dataset.segment, root) ??
+            state;
+        }
+      }
+    }
+  }
+  if (typeof config.range === "function") {
+    for (const input of root.querySelectorAll("input[data-range]")) {
+      state = config.range(state, input.dataset.range, Number(input.value), root) ?? state;
+    }
+  }
   const disposers = [];
   const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   const frames = [];
+
+  // A misshapen segment group disagrees with itself in silence: an
+  // empty group never fires, duplicate values move the active mark
+  // with no state change, and two groups with one name show two
+  // answers. Check the shape before registering anything. The segment
+  // groups are read once at the top of the mount, above, and shared by
+  // every check and by the wiring below.
+  const segmentGaps = [];
+  const seenNames = new Set();
+  for (const { name, buttons } of segmentGroups) {
+    if (seenNames.has(name)) {
+      const gap = `segment group "${name}" appears more than once`;
+      if (!segmentGaps.includes(gap)) segmentGaps.push(gap);
+    }
+    seenNames.add(name);
+    if (buttons.length === 0) {
+      segmentGaps.push(`segment group "${name}" has no buttons`);
+      continue;
+    }
+    const seenValues = new Set();
+    for (const button of buttons) {
+      const value = button.dataset.segment;
+      if (seenValues.has(value)) {
+        const gap = `segment group "${name}" repeats value "${value}"`;
+        if (!segmentGaps.includes(gap)) segmentGaps.push(gap);
+      }
+      seenValues.add(value);
+    }
+    const active = buttons.filter((button) => button.classList.contains("is-active"));
+    if (active.length !== 1) {
+      segmentGaps.push(`segment group "${name}" starts with ${active.length} active buttons`);
+    } else if (buttons.some(
+      (button) => button.getAttribute("aria-pressed") !== (button === active[0] ? "true" : "false"),
+    )) {
+      segmentGaps.push(`segment group "${name}" has aria-pressed out of step with the active button`);
+    }
+  }
+  if (segmentGaps.length > 0) {
+    throw new Error(`research explainer segment groups are misshapen: ${segmentGaps.join(", ")}`);
+  }
 
   const render = () => {
     const { width, height, ratio } = fitCanvasToDisplaySize(canvas, config.canvasOptions);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, width, height);
     config.render?.(ctx, state, { width, height, ratio });
+    // Readout targets are matched by dataset, not by a selector built
+    // from the name, so a name carrying a quote still matches, and
+    // every target with the name updates, not only the first. The
+    // targets are looked up through the root on each render.
     const kpiValues = Object.entries(config.kpis?.(state) ?? {});
     if (kpiValues.length > 0) {
       const targets = root.querySelectorAll("[data-kpi]");
       for (const [name, value] of kpiValues) {
+        const text = String(value);
         for (const target of targets) {
-          if (target.dataset.kpi === name) target.textContent = String(value);
+          if (target.dataset.kpi === name && target.textContent !== text) {
+            target.textContent = text;
+          }
         }
       }
     }
   };
 
-  for (const button of root.querySelectorAll("[data-action]")) {
-    const action = config.actions?.[button.dataset.action];
-    if (!action) continue;
+  const actionButtons = [...root.querySelectorAll("[data-action]")];
+
+  // A control with no handler looks live and does nothing, or moves its
+  // own visuals while the state stays put. Name every gap at mount,
+  // before anything is registered. A root with no controls of a kind
+  // needs no handler for that kind.
+  const unwired = [];
+  for (const button of actionButtons) {
+    const name = button.dataset.action;
+    if (typeof config.actions?.[name] !== "function" && !unwired.includes(`action "${name}"`)) {
+      unwired.push(`action "${name}"`);
+    }
+  }
+  if (typeof config.segment !== "function") {
+    for (const { name, buttons } of segmentGroups) {
+      if (buttons.length > 0 && !unwired.includes(`segment group "${name}"`)) {
+        unwired.push(`segment group "${name}"`);
+      }
+    }
+  }
+  if (typeof config.range !== "function") {
+    for (const input of rangeInputs) {
+      const name = input.dataset.range;
+      if (!unwired.includes(`range "${name}"`)) unwired.push(`range "${name}"`);
+    }
+  }
+  if (unwired.length > 0) {
+    throw new Error(`research explainer controls have no function handler: ${unwired.join(", ")}`);
+  }
+
+  for (const button of actionButtons) {
+    const action = config.actions[button.dataset.action];
     const onClick = () => {
       state = action(state, root) ?? state;
       render();
@@ -189,14 +499,16 @@ export function mountResearchExplainer(root, config) {
     disposers.push(() => button.removeEventListener("click", onClick));
   }
 
-  for (const group of root.querySelectorAll("[data-segment-group]")) {
-    const name = group.dataset.segmentGroup;
-    for (const button of group.querySelectorAll("button[data-segment]")) {
+  for (const { group, name, buttons } of segmentGroups) {
+    for (const button of buttons) {
       const onClick = () => {
+        if (button.classList.contains("is-active") && button.getAttribute("aria-pressed") === "true") return;
         state = config.segment?.(state, name, button.dataset.segment, root) ?? state;
         for (const sibling of group.querySelectorAll("button[data-segment]")) {
-          sibling.classList.toggle("is-active", sibling === button);
-          sibling.setAttribute("aria-pressed", sibling === button ? "true" : "false");
+          const active = sibling === button;
+          if (sibling.classList.contains("is-active") !== active) sibling.classList.toggle("is-active", active);
+          const pressed = active ? "true" : "false";
+          if (sibling.getAttribute("aria-pressed") !== pressed) sibling.setAttribute("aria-pressed", pressed);
         }
         render();
       };
@@ -205,20 +517,39 @@ export function mountResearchExplainer(root, config) {
     }
   }
 
-  for (const input of root.querySelectorAll("input[data-range]")) {
+  for (const input of rangeInputs) {
     const name = input.dataset.range;
-    const outputs = [...root.querySelectorAll("[data-range-output]")].filter(
-      (el) => el.dataset.rangeOutput === name,
-    );
     const sync = () => {
       const min = Number(input.min);
       const max = Number(input.max);
-      input.style.setProperty("--progress", `${rangeProgress(input.value, min, max).toFixed(1)}%`);
-      for (const output of outputs) output.textContent = input.value;
+      const progress = `${rangeProgress(input.value, min, max).toFixed(1)}%`;
+      if (input.style.getPropertyValue?.("--progress") !== progress) input.style.setProperty("--progress", progress);
+      // Outputs are matched by dataset, not by a selector built from
+      // the name, so a name carrying a quote still matches, and every
+      // output with the name syncs, not only the first. They are looked
+      // up through the root on each sync.
+      for (const output of root.querySelectorAll("[data-range-output]")) {
+        if (output.dataset.rangeOutput === name && output.textContent !== input.value) {
+          output.textContent = input.value;
+        }
+      }
     };
+    // The browser moves the thumb before the input event fires. If the host
+    // range function throws, the state, drawing, and readout stay at the old
+    // value, so the thumb goes back to the last value that landed and the
+    // output and progress fill sync to it. The error still reaches the
+    // caller. The last landed value moves only after a call that succeeds.
+    let landed = input.value;
     const onInput = () => {
-      state = config.range?.(state, name, Number(input.value), root) ?? state;
+      try {
+        state = config.range?.(state, name, Number(input.value), root) ?? state;
+      } catch (error) {
+        input.value = landed;
+        sync();
+        throw error;
+      }
       sync();
+      landed = input.value;
       render();
     };
     input.addEventListener("input", onInput);

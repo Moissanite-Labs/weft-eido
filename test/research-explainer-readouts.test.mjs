@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { mountResearchExplainer } from "../src/research-explainer.js";
 
-// Element stand-ins. The root answers a single lookup with the first
-// match only, the way a browser does, so a duplicate readout that
-// updates here updates because the mount writes every match.
+// Element stand-ins. The root answers every selector the merged mount
+// reads — [data-stage] as a list, input[data-range] for ranges, and the
+// bare [data-kpi] / [data-range-output] lists the readout writes filter
+// by dataset — so a duplicate readout that updates here updates because
+// the mount writes every match, and a name carrying a quote never has to
+// be built into a selector.
 function element(dataset = {}, options = {}) {
   const el = {
     dataset,
@@ -55,9 +58,9 @@ function harness({ ranges = [], kpiTargets = [], rangeTargets = [] } = {}) {
     getContext: () => ({ setTransform: () => {}, clearRect: () => {} }),
   };
   const root = {
-    querySelector: (selector) => (selector === "[data-stage]" ? stage : null),
     querySelectorAll: (selector) => {
-      if (selector === "input[data-range]") return ranges;
+      if (selector === "[data-stage]") return [stage];
+      if (selector === "input[data-range]" || selector === "[data-range]") return ranges;
       if (selector === "[data-kpi]") return kpiTargets;
       if (selector === "[data-range-output]") return rangeTargets;
       return [];
