@@ -288,6 +288,8 @@ export function fitCanvasToDisplaySize(canvas, options = {}) {
   return { width: canvas.width, height: canvas.height, ratio };
 }
 
+const mountedRoots = new WeakSet();
+
 /** Mount actions, segmented buttons and live values inside `root`. */
 export function mountResearchExplainer(root, config) {
   // Parts outside the wiring stay silent: a segment button with no
@@ -395,6 +397,25 @@ export function mountResearchExplainer(root, config) {
   const disposers = [];
   const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   const frames = [];
+  // A second mount on a live root registered a second set of handlers
+  // with separate state, so one click ran the action twice, and a mount
+  // whose setup threw left its handlers registered with no handle to
+  // remove them. The lifecycle below fixes both: one mount per root,
+  // setup inside a guard that unwinds what it registered, a destroy
+  // that is safe to repeat and frees the root, and a render that rests
+  // on a destroyed handle.
+  let destroyed = false;
+  let resizeObserver;
+  let lastBox = null;
+
+  const destroy = () => {
+    if (destroyed) return;
+    destroyed = true;
+    for (const frame of frames) window.cancelAnimationFrame(frame);
+    for (const dispose of disposers) dispose();
+    resizeObserver?.disconnect();
+    mountedRoots.delete(root);
+  };
 
   // A misshapen segment group disagrees with itself in silence: an
   // empty group never fires, duplicate values move the active mark
@@ -437,7 +458,9 @@ export function mountResearchExplainer(root, config) {
   }
 
   const render = () => {
+    if (destroyed) return;
     const { width, height, ratio } = fitCanvasToDisplaySize(canvas, config.canvasOptions);
+    lastBox = { width, height };
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, width, height);
     config.render?.(ctx, state, { width, height, ratio });
@@ -447,6 +470,20 @@ export function mountResearchExplainer(root, config) {
         if (target.textContent !== text) target.textContent = text;
       }
     }
+  };
+
+  // A resize callback used to draw at the same canvas size, including
+  // the observer's first callback after mount. Render only when the
+  // backing size actually changed; the window resize fallback uses the
+  // same check.
+  const renderOnResize = () => {
+    if (destroyed || !lastBox) return;
+    const maxPixelRatio = clamp(Number(config.canvasOptions?.maxPixelRatio ?? 2), 1, 4);
+    const ratio = clamp(window.devicePixelRatio || 1, 1, maxPixelRatio);
+    const width = Math.max(1, Math.floor(canvas.clientWidth * ratio));
+    const height = Math.max(1, Math.floor(canvas.clientHeight * ratio));
+    if (width === lastBox.width && height === lastBox.height) return;
+    render();
   };
 
   const actionButtons = [...root.querySelectorAll("[data-action]")];
@@ -479,96 +516,110 @@ export function mountResearchExplainer(root, config) {
     throw new Error(`research explainer controls have no function handler: ${unwired.join(", ")}`);
   }
 
-  for (const button of actionButtons) {
-    const action = config.actions[button.dataset.action];
-    const onClick = () => {
-      state = action(state, root) ?? state;
-      render();
-    };
-    button.addEventListener("click", onClick);
-    disposers.push(() => button.removeEventListener("click", onClick));
+  // One mount per root. The guard sits after the checks above so a
+  // second mount that is also misshapen still names its gaps first,
+  // and a second mount on a live root throws here, before registering
+  // anything, leaving the first mount untouched. Destroy frees the
+  // root, so a remount after destroy works.
+  if (mountedRoots.has(root)) {
+    throw new Error("research explainer is already mounted on this root; destroy the first handle before mounting again");
   }
 
-  for (const { group, name, buttons } of segmentGroups) {
-    for (const button of buttons) {
+  try {
+    mountedRoots.add(root);
+
+    for (const button of actionButtons) {
+      const action = config.actions[button.dataset.action];
       const onClick = () => {
-        if (button.classList.contains("is-active") && button.getAttribute("aria-pressed") === "true") return;
-        state = config.segment?.(state, name, button.dataset.segment, root) ?? state;
-        for (const sibling of group.querySelectorAll("button[data-segment]")) {
-          const active = sibling === button;
-          if (sibling.classList.contains("is-active") !== active) sibling.classList.toggle("is-active", active);
-          const pressed = active ? "true" : "false";
-          if (sibling.getAttribute("aria-pressed") !== pressed) sibling.setAttribute("aria-pressed", pressed);
-        }
+        state = action(state, root) ?? state;
         render();
       };
       button.addEventListener("click", onClick);
       disposers.push(() => button.removeEventListener("click", onClick));
     }
-  }
 
-  for (const input of rangeInputs) {
-    const name = input.dataset.range;
-    const sync = () => {
-      const min = Number(input.min);
-      const max = Number(input.max);
-      const progress = `${rangeProgress(input.value, min, max).toFixed(1)}%`;
-      if (input.style.getPropertyValue?.("--progress") !== progress) input.style.setProperty("--progress", progress);
-      for (const output of root.querySelectorAll(`[data-range-output="${name}"]`)) {
-        if (output.textContent !== input.value) output.textContent = input.value;
+    for (const { group, name, buttons } of segmentGroups) {
+      for (const button of buttons) {
+        const onClick = () => {
+          if (button.classList.contains("is-active") && button.getAttribute("aria-pressed") === "true") return;
+          state = config.segment?.(state, name, button.dataset.segment, root) ?? state;
+          for (const sibling of group.querySelectorAll("button[data-segment]")) {
+            const active = sibling === button;
+            if (sibling.classList.contains("is-active") !== active) sibling.classList.toggle("is-active", active);
+            const pressed = active ? "true" : "false";
+            if (sibling.getAttribute("aria-pressed") !== pressed) sibling.setAttribute("aria-pressed", pressed);
+          }
+          render();
+        };
+        button.addEventListener("click", onClick);
+        disposers.push(() => button.removeEventListener("click", onClick));
       }
-    };
-    // The browser moves the thumb before the input event fires. If the host
-    // range function throws, the state, drawing, and readout stay at the old
-    // value, so the thumb goes back to the last value that landed and the
-    // output and progress fill sync to it. The error still reaches the
-    // caller. The last landed value moves only after a call that succeeds.
-    let landed = input.value;
-    const onInput = () => {
-      try {
-        state = config.range?.(state, name, Number(input.value), root) ?? state;
-      } catch (error) {
-        input.value = landed;
+    }
+
+    for (const input of rangeInputs) {
+      const name = input.dataset.range;
+      const sync = () => {
+        const min = Number(input.min);
+        const max = Number(input.max);
+        const progress = `${rangeProgress(input.value, min, max).toFixed(1)}%`;
+        if (input.style.getPropertyValue?.("--progress") !== progress) input.style.setProperty("--progress", progress);
+        for (const output of root.querySelectorAll(`[data-range-output="${name}"]`)) {
+          if (output.textContent !== input.value) output.textContent = input.value;
+        }
+      };
+      // The browser moves the thumb before the input event fires. If the host
+      // range function throws, the state, drawing, and readout stay at the old
+      // value, so the thumb goes back to the last value that landed and the
+      // output and progress fill sync to it. The error still reaches the
+      // caller. The last landed value moves only after a call that succeeds.
+      let landed = input.value;
+      const onInput = () => {
+        try {
+          state = config.range?.(state, name, Number(input.value), root) ?? state;
+        } catch (error) {
+          input.value = landed;
+          sync();
+          throw error;
+        }
         sync();
-        throw error;
-      }
+        landed = input.value;
+        render();
+      };
+      input.addEventListener("input", onInput);
       sync();
-      landed = input.value;
-      render();
-    };
-    input.addEventListener("input", onInput);
-    sync();
-    disposers.push(() => input.removeEventListener("input", onInput));
-  }
+      disposers.push(() => input.removeEventListener("input", onInput));
+    }
 
-  let resizeObserver;
-  if (typeof ResizeObserver === "function") {
-    resizeObserver = new ResizeObserver(() => render());
-    resizeObserver.observe(canvas);
-  } else {
-    window.addEventListener("resize", render);
-    disposers.push(() => window.removeEventListener("resize", render));
-  }
+    if (typeof ResizeObserver === "function") {
+      resizeObserver = new ResizeObserver(renderOnResize);
+      resizeObserver.observe(canvas);
+    } else {
+      window.addEventListener("resize", renderOnResize);
+      disposers.push(() => window.removeEventListener("resize", renderOnResize));
+    }
 
-  const start = () => {
-    if (reduced?.matches || !config.tick) return;
-    const tick = () => {
-      state = config.tick(state, root) ?? state;
-      render();
+    const start = () => {
+      if (reduced?.matches || !config.tick) return;
+      const tick = () => {
+        state = config.tick(state, root) ?? state;
+        render();
+        frames.push(window.requestAnimationFrame(tick));
+      };
       frames.push(window.requestAnimationFrame(tick));
     };
-    frames.push(window.requestAnimationFrame(tick));
-  };
-  start();
-  render();
+    start();
+    render();
+  } catch (error) {
+    // A throw during setup removes the handlers, disconnects the
+    // observer, cancels the frames, frees the root, and rethrows the
+    // original error, so a failed mount leaves nothing behind.
+    destroy();
+    throw error;
+  }
 
   return {
     getState: () => state,
     render,
-    destroy() {
-      for (const frame of frames) window.cancelAnimationFrame(frame);
-      for (const dispose of disposers) dispose();
-      resizeObserver?.disconnect();
-    },
+    destroy,
   };
 }

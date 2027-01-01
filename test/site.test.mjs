@@ -92,7 +92,8 @@ test("every page links the shared theme and loads without a missing asset", () =
   for (const f of htmlFiles) {
     const tags = htmlTags(fs.readFileSync(f, "utf8"));
     assert.ok(tags.some((t) => t.name === "title" && t.text.trim()), `${f} needs a title`);
-    assert.ok(tags.some((t) => t.name === "main" && t.attrs.get("id") === "main"), `${f} needs a main landmark`);
+    assert.ok(tags.some((t) => t.name === "main" && t.attrs.get("id") === "main" && t.attrs.get("tabindex") === "-1"),
+      `${f} needs a main landmark the skip link can land focus on`); // #103
     assert.ok(tags.some((t) => t.name === "link" && /(?:^|\/)assets\/site\.css$/.test((t.attrs.get("href") || "").split(/[?#]/)[0])), `${f} needs the site stylesheet`);
   }
 });
@@ -348,4 +349,77 @@ test("controls a hand aims at floor at 2.75rem tall", () => {
   for (const small of ["2.5rem", "2.1rem", "1.9rem", "1.75rem"]) {
     assert.ok(!css.includes(`min-block-size: ${small}`), `no ${small} floor returns`);
   }
+});
+
+test("a labelled control answers to the word it shows", () => {
+  // WCAG 2.5.3, Label in Name: where a control shows text and carries an
+  // aria-label, the name contains that text, so voice control can say
+  // the visible words. The theme button showed "auto" while its name
+  // said "Theme: system", and no spoken "auto" could reach it.
+  let labelled = 0;
+  for (const f of htmlFiles) {
+    const html = fs.readFileSync(f, "utf8");
+    for (const m of html.matchAll(/<(button|a)\b([^>]*)>(.*?)<\/\1>/gs)) {
+      const label = m[2].match(/aria-label="([^"]*)"/)?.[1];
+      if (!label) continue;
+      labelled++;
+      const shown = m[3].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+      if (!shown) continue;
+      assert.ok(
+        label.toLowerCase().includes(shown.toLowerCase()),
+        `${path.relative(repo, f)}: name "${label}" contains shown text "${shown}"`,
+      );
+      if (m[2].includes("data-theme-toggle")) {
+        assert.ok(label.toLowerCase().startsWith(shown.toLowerCase()), `${path.relative(repo, f)}: theme name starts with "${shown}"`);
+      }
+    }
+  }
+  assert.equal(labelled, 36, "17 theme buttons, 17 home links, and 2 player buttons carry a label");
+  const js = fs.readFileSync(path.join(siteDir, "assets", "loom.js"), "utf8");
+  assert.match(js, /const shown = pref === "system" \? "auto" : pref;/, "loom names the shown word");
+  assert.match(js, /btn\.textContent = shown;/, "the button shows that word");
+  assert.match(js, /`\$\{shown\} theme\. Activate to change\.`/, "the name starts with that word");
+  assert.ok(!js.includes("Theme: ${pref}"), "the old name does not return");
+});
+
+test("the skip link lands focus on main", () => {
+  // Every page opens with a skip link to #main. A fragment jump scrolls
+  // to a plain <main>, but focus itself needs a focusable target, or
+  // some browser and screen reader pairs leave the reader at the top
+  // and the next Tab walks the nav the link was meant to bypass.
+  // tabindex="-1" takes focus without joining the tab order, and the
+  // container carries no outline of its own: it is a landing place,
+  // not a control, and the next Tab shows where the reader is.
+  let skips = 0;
+  for (const f of htmlFiles) {
+    const html = fs.readFileSync(f, "utf8");
+    assert.match(html, /<a class="skip" href="#main">Skip to content<\/a>/, `${path.relative(repo, f)}: skip link points at main`);
+    assert.match(html, /<main id="main" tabindex="-1">/, `${path.relative(repo, f)}: main takes the focus the skip link sends`);
+    skips++;
+  }
+  assert.equal(skips, 17, "all 17 pages carry the skip link and its target");
+  const css = fs.readFileSync(path.join(siteDir, "assets", "site.css"), "utf8");
+  assert.match(css, /main#main:focus \{ outline: none; \}/, "the landing container draws no outline");
+});
+
+test("each soundtrack player names its track", () => {
+  // The page carries two players: a 2:58 song that loops and a
+  // 5 second kernel render. Both buttons read "Play", so by name
+  // alone the two were one control heard twice. The seek sliders
+  // already tell them apart ("Position in the song", "Position in
+  // the kernel render"). Each button name now starts with the
+  // visible word and carries its track, the script swaps the
+  // leading word on play and pause, and each audio element is
+  // labelled for the native controls a reader gets without script.
+  const html = fs.readFileSync(path.join(siteDir, "causal-harmonic", "soundtrack.html"), "utf8");
+  const buttons = [...html.matchAll(/<button[^>]*data-play[^>]*aria-label="([^"]*)"[^>]*>([^<]*)<\/button>/g)];
+  assert.equal(buttons.length, 2, "both play buttons carry a name");
+  assert.deepEqual(buttons.map((m) => m[1]), ["Play The Paracausal Loom", "Play the kernel render"]);
+  for (const m of buttons) assert.ok(m[1].startsWith(m[2]), `name "${m[1]}" starts with shown text "${m[2]}"`);
+  const audios = [...html.matchAll(/<audio[^>]*aria-label="([^"]*)"/g)].map((m) => m[1]);
+  assert.deepEqual(audios, ["The Paracausal Loom, recorded audio", "Kernel render, recorded audio"]);
+  const js = fs.readFileSync(path.join(siteDir, "assets", "harmonic.js"), "utf8");
+  assert.match(js, /const track = \(btn\.getAttribute\("aria-label"\) \|\| ""\)\.replace\(\/\^Play \/, ""\);/, "the track comes from the markup name");
+  assert.match(js, /nameBtn\("Pause"\); \}\);/, "playing renames the button");
+  assert.match(js, /nameBtn\("Play"\); drive\(null\); paintTime\(\); \};/, "pausing renames it back");
 });

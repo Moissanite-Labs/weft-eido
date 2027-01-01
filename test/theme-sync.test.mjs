@@ -72,7 +72,8 @@ test("a theme chosen in another tab applies here, and the next press cycles from
   assert.equal(h.attrs.get("data-pref"), "dark");
   assert.equal(h.attrs.get("data-theme"), "dark");
   assert.equal(h.btn.textContent, "dark");
-  assert.equal(h.btn.labels.get("aria-label"), "Theme: dark. Activate to change.");
+  // #101 (label-in-name) starts the accessible name with the visible word.
+  assert.equal(h.btn.labels.get("aria-label"), "dark theme. Activate to change.");
   h.click();
   assert.deepEqual(h.stored, [["local", "eido-theme", "system"]], "the press moves on from dark, not back to it");
 });

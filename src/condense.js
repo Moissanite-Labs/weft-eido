@@ -323,7 +323,13 @@ export function skeleton(passages, sections = [], options = {}) {
     data.blocks[p.hash] = ["", "", ""];
     src.blocks[p.hash] = p.text;
   }
+  const seen = new Set();
   for (const s of sections) {
+    if (typeof s.id !== "string" || !s.id.trim()) {
+      throw new TypeError("skeleton section id must be a non-empty string");
+    }
+    if (seen.has(s.id)) throw new Error(`duplicate section id: ${s.id}`);
+    seen.add(s.id);
     data.headings[s.id] = ["", "", "", "", ""];
     data.tldr[s.id] = "";
     data.eli5[s.id] = "";
@@ -341,6 +347,18 @@ const DEFAULT_SKIP = "pre, code, button, label, form, figure, table, nav, aside,
 // Added by this module itself; never passages.
 const OWN = ".cx-sum, .cx-peek, .cx-ui, .cx-eli5-slot, .cx-eli5-float";
 const defaultSectionId = (el) => el.id || (el.classList.contains("abstract") ? "abstract" : "");
+
+// A falsy return means no section. A truthy return is a key in the data, so it
+// must be a string with non-space content, not a number, object, or promise
+// that later coerces to a key nobody wrote.
+function sectionKey(sectionId, el) {
+  const id = sectionId(el);
+  if (!id) return "";
+  if (typeof id !== "string" || !id.trim()) {
+    throw new TypeError("sectionId must return a non-empty string, or a falsy value for no section");
+  }
+  return id;
+}
 
 // A wrong option shape fails at the call, naming the option, instead of
 // returning the wrong list in silence or failing later inside the page work.
@@ -402,7 +420,7 @@ export function extractPassages(root, options) {
     .map((el) => {
       const text = normalizeText(el.textContent);
       const sec = article ? el.closest(`${article} ${sections}`) : el.closest(sections);
-      return { el, hash: hashText(text), text, words: countWords(text), section: sec ? sectionId(sec) || null : null };
+      return { el, hash: hashText(text), text, words: countWords(text), section: sec ? sectionKey(sectionId, sec) || null : null };
     })
     .filter((p) => p.words >= minWords);
 }
@@ -412,11 +430,15 @@ export function extractSections(root, options) {
   const [checkedRoot, { article = "article.paper", sections = "section", heading = ":scope > h2", sectionId = defaultSectionId }] =
     checkExtractCall(root, options, SECTION_OPTION_KEYS);
   const sel = article ? `${article} ${sections}` : sections;
+  const seen = new Set();
   return [...checkedRoot.querySelectorAll(sel)]
     .map((el) => {
       const h = el.querySelector(heading);
-      const id = sectionId(el);
-      return h && id ? { el, id, title: normalizeText(h.textContent) } : null;
+      const id = sectionKey(sectionId, el);
+      if (!h || !id) return null;
+      if (seen.has(id)) throw new Error(`duplicate section id: ${id}`);
+      seen.add(id);
+      return { el, id, title: normalizeText(h.textContent) };
     })
     .filter(Boolean);
 }
@@ -491,6 +513,56 @@ export async function loadCondensed(source, options) {
  * - `scroller` [window]: the scrolling element, if the page does not scroll the window.
  * - `noun` ["paper"]: what the panel calls the page ("this paper notices how you read it").
  */
+// The data and reading shapes setupCondense relies on. Null means there is
+// nothing to mount, as loadCondensed and setupReadingWeave return it. Any
+// other wrong shape is a wiring mistake, so it throws here with the field
+// named instead of returning null or failing later on the page.
+function checkSetupArgs(data, reading) {
+  const isPlain = (v) => {
+    if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+    const proto = Object.getPrototypeOf(v);
+    return proto === Object.prototype || proto === null;
+  };
+  const bad = (field, want) => { throw new TypeError(`setupCondense ${field} must be ${want}`); };
+  if (data !== null && data !== undefined) {
+    if (!isPlain(data)) bad("data", "a plain object, or null");
+    if (!isPlain(data.blocks)) bad("data.blocks", "a plain object keyed by passage hash");
+    for (const [hash, v] of Object.entries(data.blocks)) {
+      if (!Array.isArray(v) || v.length !== 3 || v.some((x) => typeof x !== "string")) {
+        bad(`data.blocks[${JSON.stringify(hash)}]`, "an array of three strings");
+      }
+    }
+    for (const field of ["headings", "tldr", "eli5"]) {
+      if (data[field] === undefined) continue;
+      if (!isPlain(data[field])) bad(`data.${field}`, "a plain object keyed by section id");
+      for (const [id, v] of Object.entries(data[field])) {
+        const ok = field === "headings"
+          ? Array.isArray(v) && v.length === 5 && v.every((x) => typeof x === "string")
+          : typeof v === "string";
+        if (!ok) bad(`data.${field}[${JSON.stringify(id)}]`, field === "headings" ? "an array of five strings" : "a string");
+      }
+    }
+  }
+  if (reading !== null && reading !== undefined) {
+    if (!reading || typeof reading !== "object" || Array.isArray(reading)) bad("reading", "an object, or null");
+    if (!Array.isArray(reading.blocks)) bad("reading.blocks", "an array of elements");
+    const seen = new Set();
+    for (const el of reading.blocks) {
+      if (!el || typeof el !== "object" || typeof el.textContent !== "string" || typeof el.innerHTML !== "string") {
+        bad("reading.blocks entries", "elements with string textContent and innerHTML");
+      }
+      if (seen.has(el)) bad("reading.blocks", "free of duplicate elements");
+      seen.add(el);
+    }
+    for (const field of ["calm", "recount"]) {
+      if (reading[field] !== undefined && typeof reading[field] !== "function") bad(`reading.${field}`, "a function");
+    }
+    if (reading.restless !== undefined && (typeof reading.restless !== "number" || !Number.isFinite(reading.restless))) {
+      bad("reading.restless", "a finite number");
+    }
+  }
+}
+
 const CONDENSE_OPTION_KEYS = new Set([
   "root", "article", "sections", "heading", "sectionId", "panel",
   "storage", "eli5", "params", "header", "scroller", "noun",
@@ -550,6 +622,7 @@ function checkCondenseOptions(options) {
 
 export function setupCondense(data, reading, options) {
   options = checkCondenseOptions(options);
+  checkSetupArgs(data, reading);
   if (typeof document === "undefined" || !data || typeof data.blocks !== "object" || !reading?.blocks) return null;
   const {
     root: rootOpt = null,
@@ -599,9 +672,11 @@ export function setupCondense(data, reading, options) {
 
   // Sections: a heading that condenses with the page, and a summary line (TL;DR, then ELI5).
   const scope = article ? [...root.querySelectorAll(article)].flatMap((a) => [...a.querySelectorAll(sectionSel)]) : [...root.querySelectorAll(sectionSel)];
+  // Read every id first, so a bad return throws before any summary is inserted.
+  const scopeIds = scope.map((el) => sectionKey(sectionId, el));
   const sections = scope
-    .map((el) => {
-      const id = sectionId(el);
+    .map((el, i) => {
+      const id = scopeIds[i];
       const h = el.querySelector(heading);
       const heads = data.headings?.[id], tldr = data.tldr?.[id], eli5 = data.eli5?.[id];
       if (!id || !h || !Array.isArray(heads) || heads.length !== 5 || !tldr || (withEli5 && !eli5)) return null;
