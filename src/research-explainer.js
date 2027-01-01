@@ -259,10 +259,39 @@ export function toyCellMetrics(cell) {
   };
 }
 
+// The pixel ratio cap used to reach clamp(Number(...)) unchecked, inside
+// the first render. A NaN or non-numeric cap threw "value must be finite"
+// from the clamp, naming no option, after the mount had already wired
+// every handler and booked the tick loop, with no handle to tear it down.
+// The check names the option and runs before any wiring. Null and
+// undefined count as absent and take the default cap of 2. A finite cap
+// still clamps to the range 1 to 4.
+function checkMaxPixelRatio(options) {
+  const value = options?.maxPixelRatio;
+  if (value === null || value === undefined) return 2;
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    let shown;
+    try {
+      shown = typeof value === "string" ? JSON.stringify(value) : String(value);
+    } catch {
+      shown = typeof value;
+    }
+    throw new TypeError(
+      `research explainer canvasOptions.maxPixelRatio must be a finite number, got ${shown}`,
+    );
+  }
+  return clamp(value, 1, 4);
+}
+
 /** Fit a canvas to its CSS size and device pixel ratio. Returns the drawing size. */
-export function fitCanvasToDisplaySize(canvas, options = {}) {
-  const maxPixelRatio = clamp(Number(options.maxPixelRatio ?? 2), 1, 4);
-  const ratio = clamp(window.devicePixelRatio || 1, 1, maxPixelRatio);
+export function fitCanvasToDisplaySize(canvas, options) {
+  const maxPixelRatio = checkMaxPixelRatio(options);
+  const deviceRatio = window.devicePixelRatio;
+  const ratio = clamp(
+    Number.isFinite(deviceRatio) && deviceRatio > 0 ? deviceRatio : 1,
+    1,
+    maxPixelRatio,
+  );
   // The client size was trusted. NaN and Infinity sizes were assigned
   // to the canvas and returned, bad sizes coerced, and a canvas that
   // capped the size still reported the requested size. The size is
@@ -549,6 +578,10 @@ export function mountResearchExplainer(root, config) {
       `research explainer controls do not fit the wiring: ${controlGaps.join(", ")}`,
     );
   }
+  // Checked and captured before anything is wired. Rendering from the
+  // captured cap means a host mutating its options object after mount
+  // cannot strand the readout behind an advanced state.
+  const canvasOptions = { maxPixelRatio: checkMaxPixelRatio(config.canvasOptions) };
   let state = checkSynchronous("initialState", config.initialState);
   // A browser blocks a real click on a disabled control. It does not
   // block one marked aria-disabled, which is how a host shows a control
@@ -748,7 +781,7 @@ export function mountResearchExplainer(root, config) {
       throw new Error(`research explainer readouts do not match: ${gaps.join(", ")}`);
     }
     const readouts = entries.map(([name, value]) => [name, String(value)]);
-    const { width, height, ratio } = fitCanvasToDisplaySize(canvas, config.canvasOptions ?? undefined);
+    const { width, height, ratio } = fitCanvasToDisplaySize(canvas, canvasOptions);
     lastBox = { width, height };
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, width, height);
@@ -773,8 +806,15 @@ export function mountResearchExplainer(root, config) {
   // same check.
   const renderOnResize = () => {
     if (destroyed || !lastBox) return;
-    const maxPixelRatio = clamp(Number(config.canvasOptions?.maxPixelRatio ?? 2), 1, 4);
-    const ratio = clamp(window.devicePixelRatio || 1, 1, maxPixelRatio);
+    // The same captured cap and device-ratio guard the render uses, so a
+    // host mutating its options object after mount changes nothing here
+    // either.
+    const deviceRatio = window.devicePixelRatio;
+    const ratio = clamp(
+      Number.isFinite(deviceRatio) && deviceRatio > 0 ? deviceRatio : 1,
+      1,
+      canvasOptions.maxPixelRatio,
+    );
     const width = Math.max(1, Math.floor(canvas.clientWidth * ratio));
     const height = Math.max(1, Math.floor(canvas.clientHeight * ratio));
     if (width === lastBox.width && height === lastBox.height) return;
