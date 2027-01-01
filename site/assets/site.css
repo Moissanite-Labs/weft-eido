@@ -132,12 +132,12 @@ hr { border: 0; block-size: var(--hair); background: var(--line); margin: 0; }
   padding-block: clamp(0.9rem, 2.4vh, 1.5rem) 0;
   font: 500 0.88rem/1.4 var(--font-body); letter-spacing: 0.02em;
 }
-.weft-nav a { color: var(--muted); text-decoration: none; padding-block: 0.35rem; }
+.weft-nav a { color: var(--muted); text-decoration: none; padding-block: 0.35rem; display: inline-flex; align-items: center; min-block-size: 2.75rem; }
 .weft-nav a:hover { color: var(--ink); text-decoration: underline wavy var(--accent) var(--hair); text-underline-offset: 0.4em; }
 .weft-nav a[aria-current] { color: var(--ink); text-decoration: underline var(--accent) 0.1rem; text-underline-offset: 0.5em; }
 .weft-nav .mark { margin-inline-end: auto; display: inline-flex; align-items: center; gap: 0.55rem; color: var(--ink); font: 700 1.08rem var(--font-display); letter-spacing: 0; }
 .weft-nav .mark svg { inline-size: 1.45rem; block-size: 1.45rem; color: var(--accent); }
-.weft-nav .theme { font: 500 0.82rem var(--font-mono); color: var(--muted); background: none; border: 0; padding: 0.35rem 0; cursor: pointer; }
+.weft-nav .theme { font: 500 0.82rem var(--font-mono); color: var(--muted); background: none; border: 0; padding: 0.35rem 0; cursor: pointer; display: inline-flex; align-items: center; min-block-size: 2.75rem; }
 .weft-nav .theme::before { content: "◐ "; color: var(--accent); }
 .weft-nav .theme:hover { color: var(--ink); }
 
@@ -182,7 +182,7 @@ main p, main li { max-inline-size: var(--measure); }
 .controls { display: flex; flex-wrap: wrap; gap: 0.5rem 0.6rem; align-items: center; }
 .btn, .chip {
   display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem;
-  min-block-size: 2.5rem; padding-inline: 1rem;
+  min-block-size: 2.75rem; padding-inline: 1rem;
   font: 600 0.9rem var(--font-body); color: var(--ink-2); text-decoration: none; cursor: pointer;
   background: transparent; border: 0; border-radius: 99rem;
   box-shadow: inset 0 0 0 var(--hair) var(--line-2);
@@ -190,12 +190,12 @@ main p, main li { max-inline-size: var(--measure); }
 }
 .btn:hover, .chip:hover { color: var(--ink); box-shadow: inset 0 0 0 var(--hair) var(--accent); }
 .btn[aria-pressed="true"], .chip[aria-pressed="true"], .btn-primary { color: var(--ink); background: var(--wash); box-shadow: inset 0 0 0 var(--hair) var(--accent); }
-.btn.small, .chip { min-block-size: 2.1rem; padding-inline: 0.8rem; font-size: 0.84rem; }
+.btn.small, .chip { padding-inline: 0.8rem; font-size: 0.84rem; }
 .chip { font-family: var(--font-mono); font-weight: 500; }
 html.reduced-motion :is(.btn, .chip) { transition: none; }
 .field { display: grid; grid-template-columns: minmax(7rem, auto) minmax(0, 1fr) auto; gap: 0.8rem; align-items: center; font-size: 0.88rem; color: var(--muted); max-inline-size: 40rem; }
 .field.text { grid-template-columns: minmax(0, 1fr); }
-input[type="range"] { inline-size: 100%; min-block-size: 1.75rem; accent-color: var(--accent); background: transparent; }
+input[type="range"] { inline-size: 100%; min-block-size: 2.75rem; accent-color: var(--accent); background: transparent; }
 .field output, output.val { font: 600 0.86rem var(--font-mono); color: var(--ink); min-inline-size: 5ch; text-align: end; font-variant-numeric: tabular-nums; }
 input[type="text"], textarea { inline-size: 100%; min-block-size: 2.6rem; padding: 0.5rem 0.75rem; font: 0.95rem var(--font-mono); color: var(--code-ink); background: var(--code-bg); border: 0; border-block-end: var(--hair) solid var(--line-2); border-radius: 0; }
 .readout { font: 0.8rem/1.6 var(--font-mono); color: var(--muted); overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -208,7 +208,7 @@ meter { block-size: 0.75rem; accent-color: var(--accent); }
 .codeblock pre { margin: 0; padding: 0.85rem 0.9rem; overflow: auto; max-inline-size: 100%; color: var(--code-ink); line-height: 1.5; tab-size: 2; }
 .codeblock pre:focus-visible { outline-offset: -0.125rem; }
 .codeblock.tall pre { max-block-size: 26rem; }
-.copy { flex: none; min-block-size: 1.9rem; padding-inline: 0.7rem; border: 0; border-radius: 99rem; background: transparent; box-shadow: inset 0 0 0 var(--hair) var(--line-2); color: var(--ink-2); font: 600 0.76rem var(--font-body); cursor: pointer; }
+.copy { flex: none; min-block-size: 2.75rem; padding-inline: 0.7rem; border: 0; border-radius: 99rem; background: transparent; box-shadow: inset 0 0 0 var(--hair) var(--line-2); color: var(--ink-2); font: 600 0.76rem var(--font-body); cursor: pointer; }
 .copy:hover { color: var(--ink); box-shadow: inset 0 0 0 var(--hair) var(--accent); }
 .copy[data-state="copied"] { color: var(--ok); box-shadow: inset 0 0 0 var(--hair) var(--ok); }
 .filelist { list-style: none; padding: 0; display: grid; gap: 0.5rem; }
@@ -285,7 +285,7 @@ html.reduced-motion .preview { transition: none; }
 .research-demo { display: grid; gap: 0.9rem; }
 .research-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 .segmented { display: inline-flex; gap: 0.15rem; padding: 0.2rem; border-radius: 99rem; box-shadow: inset 0 0 0 var(--hair) var(--line-2); }
-.segmented button { border: 0; border-radius: 99rem; padding: 0.45rem 0.8rem; color: var(--muted); background: transparent; font: 600 0.82rem var(--font-body); cursor: pointer; }
+.segmented button { border: 0; border-radius: 99rem; padding: 0.45rem 0.8rem; min-block-size: 2.75rem; color: var(--muted); background: transparent; font: 600 0.82rem var(--font-body); cursor: pointer; }
 .segmented button.is-active { background: var(--wash); color: var(--ink); }
 .kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: 0.4rem 1.6rem; }
 .kpi { min-inline-size: 0; padding-block: 0.4rem; box-shadow: inset 0 calc(-1 * var(--hair)) var(--line); }
@@ -368,7 +368,7 @@ html.cx-wandering { pointer-events: auto; }
 .weave-open {
   display: inline-flex; align-items: center; gap: 0.4rem;
   font: 500 0.88rem/1.4 var(--font-body); letter-spacing: 0.02em; color: var(--muted);
-  background: none; border: 0; padding: 0.2rem 0; cursor: pointer;
+  background: none; border: 0; padding: 0.2rem 0; min-block-size: 2.75rem; cursor: pointer;
 }
 .weave-open canvas { inline-size: 1.6rem; block-size: 1.6rem; }
 .weave-open:hover { color: var(--ink); }
@@ -406,7 +406,7 @@ html.reduced-motion .weave-dialog { animation: none; }
 /* Each entry carries the mark its place has in the sky: a dot for a page, a ring for a concept. */
 .weave-link {
   --mark: radial-gradient(circle at 0.36rem 0.86rem, var(--accent) 0.2rem, transparent 0.23rem);
-  display: grid; inline-size: 100%; text-align: start; gap: 0.05rem; cursor: pointer;
+  display: grid; inline-size: 100%; min-block-size: 2.75rem; text-align: start; gap: 0.05rem; cursor: pointer;
   padding: 0.38rem 0 0.38rem 1rem; border: 0; color: var(--ink-2);
   font: 600 0.94rem/1.35 var(--font-body);
   background: var(--mark) no-repeat;
