@@ -125,6 +125,10 @@ look the same, and the figure rests until `invalidate()`; set `calm: true` for o
 rate. The pure parts, `loom-core.js` and `harmonic-math.js`,
 are tested in Node like the modules.
 
+Each page carries a hand written `modulepreload` list, 78 links across 17 pages, so the runtime is fetched
+early. Scripts named by a `src` tag stay out of the list, because the browser finds them in the markup. Modules
+an inline script imports go in, with everything behind them. A site test pins each list to that rule.
+
 Pushes to `main` publish the site with GitHub Pages ([`.github/workflows/pages.yml`](.github/workflows/pages.yml)).
 
 ## Contributing
