@@ -36,8 +36,7 @@ the PR. A maintainer will update the vendored copy in
 4. `main` needs one approving review, passing `test` and `dco` checks at the exact head, and linear history.
    Reviews go stale on a new push, the last push needs approval from someone other than its author, review
    threads must be resolved, and only squash and rebase merges are allowed. The copy in
-   `.github/rulesets/main.json` lists a repository role bypass actor. The live ruleset read on 2026-12-22 has
-   no bypass actor. Treat the live ruleset as the record and the copy as stale on that point.
+   `.github/rulesets/main.json` lists a repository role bypass actor for pull requests.
 
 Contributions are accepted under the licenses in [NOTICE](NOTICE): code under Apache-2.0 and docs under CC BY 4.0,
 with the CC BY-NC 4.0 exception for four recorded media files that NOTICE names.
