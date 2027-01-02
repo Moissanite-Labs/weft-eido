@@ -351,6 +351,27 @@ test("controls a hand aims at floor at 2.75rem tall", () => {
   }
 });
 
+test("the theme and copy buttons floor at 2.75rem wide", () => {
+  // Proposal 3 on #99, smallest slice. Height alone does not make a
+  // 44 by 44 target. The theme button shows one short word and a copy
+  // button shows Copy, so both carry the width floor beside the height
+  // floor. The other control classes stay for a later slice.
+  const css = fs.readFileSync(path.join(siteDir, "assets", "site.css"), "utf8");
+  for (const sel of [".weft-nav .theme", ".copy"]) {
+    const esc = sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    assert.match(css, new RegExp(`${esc} \\{[^}]*min-inline-size: 2\\.75rem`), `${sel} floors at 2.75rem wide`);
+  }
+  let themes = 0;
+  let copies = 0;
+  for (const f of htmlFiles) {
+    const html = fs.readFileSync(f, "utf8");
+    themes += (html.match(/class="theme"/g) || []).length;
+    copies += (html.match(/class="copy"/g) || []).length;
+  }
+  assert.equal(themes, 17, "17 theme buttons, one per page");
+  assert.equal(copies, 29, "29 copy buttons on the pages");
+});
+
 test("a labelled control answers to the word it shows", () => {
   // WCAG 2.5.3, Label in Name: where a control shows text and carries an
   // aria-label, the name contains that text, so voice control can say
