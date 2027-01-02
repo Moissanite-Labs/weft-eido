@@ -275,6 +275,20 @@ function initRoughness() {
   pressable([...document.querySelectorAll("[data-timbre]")], (b) => { stretchTarget = Number(b.dataset.timbre); sweepStart = null; handle.invalidate(); });
   const toAlpha = (ev) => { const r = canvas.getBoundingClientRect(); return A0 + clamp01((ev.clientX - r.left - 30) / (r.width - 44)) * (A1 - A0); };
   const setProbe = (next) => { if (next === probe) return; probe = next; handle.invalidate(); };
+  // The slider is a second hand on the same probe. Moving it sets the
+  // probe, and each frame writes the probe back into the slider and its
+  // output, so the pointer, the keys, and the opening sweep all read
+  // the same value in the control. Writes land only when the printed
+  // value changes, so the output does not churn under its watcher.
+  const alphaInput = $("#rough-alpha"), alphaOut = $("#rough-alpha-out");
+  alphaInput?.addEventListener("input", () => setProbe(Number(alphaInput.value)));
+  const paintAlpha = (alpha) => {
+    if (!alphaInput || !alphaOut) return;
+    const text = alpha.toFixed(3);
+    if (alphaOut.textContent === text) return;
+    alphaInput.value = text;
+    alphaOut.textContent = text;
+  };
   canvas.addEventListener("pointermove", (ev) => setProbe(toAlpha(ev)));
   canvas.addEventListener("pointerleave", () => setProbe(null));
   canvas.addEventListener("pointerdown", (ev) => setProbe(toAlpha(ev)));
@@ -325,6 +339,7 @@ function initRoughness() {
       ctx.textAlign = "start";
       // The partials themselves, on a ruler above: why the curve dips.
       const alpha = probe ?? (still ? 1.5 : xs[upto]);
+      paintAlpha(alpha);
       const tone = partials(F0, 8, stretch);
       const lf = (f) => L + (Math.log(f / F0) / Math.log(18)) * (R - L);
       const rowA = T * 0.36, rowB = T * 0.72;
