@@ -382,6 +382,42 @@ test("a labelled control answers to the word it shows", () => {
   assert.ok(!js.includes("Theme: ${pref}"), "the old name does not return");
 });
 
+test("a labelled module button answers to the word it shows", () => {
+  // The static page check above cannot see buttons the modules build at
+  // runtime. Read the templates in src/ with the same rule: a button
+  // with an aria-label either shows no text, or its name starts with
+  // the text it shows, so voice control can say the visible words.
+  // Icon interpolations such as ${icon.close} draw a picture, not text,
+  // so they count as showing nothing.
+  let labelled = 0;
+  const exceptions = [];
+  for (const name of ["condense.js", "reading-weave.js"]) {
+    const js = fs.readFileSync(path.join(repo, "src", name), "utf8");
+    for (const m of js.matchAll(/<button\b([^>]*)>(.*?)<\/button>/gs)) {
+      const label = m[1].match(/aria-label="([^"]*)"/)?.[1];
+      if (!label) continue;
+      labelled++;
+      const shown = m[2]
+        .replace(/\$\{[^}]*\}/g, " ")
+        .replace(/<[^>]+>/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (!shown) continue;
+      if (label.toLowerCase().startsWith(shown.toLowerCase())) continue;
+      exceptions.push(`${name}: name "${label}" shows "${shown}"`);
+    }
+  }
+  assert.equal(labelled, 9, "4 condense buttons and 5 reading-weave buttons carry a label");
+  // One known exception, from proposal 2 of #101: the reading-weave
+  // warning button shows "?" while its name starts with "Why". Whether
+  // it gains a visible word is a design choice, so this test pins the
+  // exception by name instead of settling it. A second exception, or
+  // settling proposal 2, fails here and forces the count to be updated.
+  assert.deepEqual(exceptions, [
+    'reading-weave.js: name "Why is the page getting hard to read?" shows "?"',
+  ]);
+});
+
 test("the skip link lands focus on main", () => {
   // Every page opens with a skip link to #main. A fragment jump scrolls
   // to a plain <main>, but focus itself needs a focusable target, or
