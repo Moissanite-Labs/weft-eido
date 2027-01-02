@@ -306,7 +306,7 @@ test("sliders state the printed value, not the raw number", () => {
       labelled += 1;
     }
   }
-  assert.equal(labelled, 15, "15 labelled sliders carry an output");
+  assert.equal(labelled, 16, "16 labelled sliders carry an output");
   // loom.js copies the output text into aria-valuetext and keeps copying
   // it when a page script rewrites the output.
   const js = fs.readFileSync(path.join(siteDir, "assets", "loom.js"), "utf8");
@@ -319,8 +319,9 @@ test("sliders state the printed value, not the raw number", () => {
 });
 
 test("the probe figures move from the keyboard", () => {
-  // The roughness and tongues probes have no slider, so the canvas itself
-  // takes focus and the arrow keys move the same probe the pointer sets.
+  // The tongues probe has no slider, and the roughness slider sits beside
+  // its figure. Both canvases take focus, and the arrow keys move the
+  // same probe the pointer sets.
   const html = fs.readFileSync(path.join(siteDir, "causal-harmonic", "index.html"), "utf8");
   for (const id of ["rough-stage", "tongue-stage"]) {
     const tag = html.match(new RegExp(`<canvas[^>]*id="${id}"[^>]*>`))?.[0] || "";
@@ -332,6 +333,28 @@ test("the probe figures move from the keyboard", () => {
   assert.match(js, /probe \?\? 1\.5/, "roughness keys start from the resting probe");
   assert.match(js, /ArrowUp: \[0, step\]/, "tongues keys move coupling as well as drive");
   assert.match(js, /ev\.shiftKey \? 0\.1 : 0\.01/, "shift takes the coarse step");
+});
+
+test("the roughness probe has a real slider beside the figure", () => {
+  // Proposal 2 on #97, smallest slice. The slider is a native control
+  // with a stated value for the one-number probe. It sets the same probe
+  // the pointer and keys set, and the frame writes the probe back into
+  // the slider and its output, so the control never states a stale ratio
+  // while the sweep or a pointer move carries the figure elsewhere.
+  const html = fs.readFileSync(path.join(siteDir, "causal-harmonic", "index.html"), "utf8");
+  assert.match(html, /<label for="rough-alpha">Interval ratio α<\/label>/, "the slider is labelled in words");
+  assert.match(html, /<input id="rough-alpha" type="range" min="1" max="2\.04" step="0\.001" value="1\.5">/, "the slider spans the probe range from its resting value");
+  assert.match(html, /<output id="rough-alpha-out" for="rough-alpha">1\.500<\/output>/, "the output states the resting value");
+  const rough = html.indexOf('id="rough-stage"');
+  const slider = html.indexOf('id="rough-alpha"');
+  const numbers = html.indexOf('id="rough-numbers"');
+  assert.ok(rough < slider && slider < numbers, "the slider sits between the figure and its numbers");
+  const js = fs.readFileSync(path.join(siteDir, "assets", "harmonic.js"), "utf8");
+  assert.match(js, /alphaInput\?\.addEventListener\("input", \(\) => setProbe\(Number\(alphaInput\.value\)\)\)/, "moving the slider sets the probe");
+  assert.match(js, /paintAlpha\(alpha\);/, "each frame writes the probe back");
+  assert.match(js, /alphaInput\.value = text;/, "the slider thumb follows the probe");
+  assert.match(js, /alphaOut\.textContent = text;/, "the output follows the probe");
+  assert.match(js, /if \(alphaOut\.textContent === text\) return;/, "unchanged values write nothing");
 });
 
 test("controls a hand aims at floor at 2.75rem tall", () => {
