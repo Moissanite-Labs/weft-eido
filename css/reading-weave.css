@@ -36,6 +36,29 @@
   --eido-strike: #ff9086;
 }
 
+/* More contrast, when the reader asks for it: the quiet tokens step up in
+   both themes. The dark accent and strike already clear 8 to 1 on the dark
+   paper, so they stay. The :where() shape matches the defaults above, so
+   a host page that sets these tokens itself still wins. */
+@media (prefers-contrast: more) {
+  :where(:root) {
+    --eido-muted: #334155;
+    --eido-line: #8a8f98;
+    --eido-accent: #005f61;
+    --eido-strike: #9e342e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :where(:root:not([data-theme="light"])) {
+      --eido-muted: #c3d0de;
+      --eido-line: #6b7a8c;
+    }
+  }
+  :where(:root[data-theme="dark"]) {
+    --eido-muted: #c3d0de;
+    --eido-line: #6b7a8c;
+  }
+}
+
 /* ---------- Words, links and waves ---------- */
 .attn-w { display: inline-block; }
 .attn-nav { display: inline-block; }
