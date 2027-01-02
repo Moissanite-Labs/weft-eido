@@ -402,6 +402,31 @@ test("the skip link lands focus on main", () => {
   assert.match(css, /main#main:focus \{ outline: none; \}/, "the landing container draws no outline");
 });
 
+test("the unfocused skip link takes no room", () => {
+  // Proposal 2 of #103, smallest first slice. The unfocused link was
+  // a full width block clipped to a hairline. It now carries the
+  // size rules .visually-hidden carries beside it: one hair wide,
+  // with the text held on one line. The focus rule resets both, so
+  // the focused link still shows in the flow at full width. Where
+  // an overlay link would sit is a design choice, and stays open.
+  const css = fs.readFileSync(path.join(siteDir, "assets", "site.css"), "utf8");
+  const hidden = css.match(/\.visually-hidden \{([^}]*)\}/);
+  const skip = css.match(/\.skip \{([^}]*)\}/);
+  const focus = css.match(/\.skip:focus \{([^}]*)\}/);
+  assert.ok(hidden && skip && focus, "all three rules are present");
+  for (const rule of ["inline-size: var(--hair);", "white-space: nowrap;"]) {
+    assert.ok(hidden[1].includes(rule), `.visually-hidden carries ${rule}`);
+    assert.ok(skip[1].includes(rule), `.skip carries ${rule}`);
+  }
+  assert.ok(focus[1].includes("inline-size: auto;"), "the focused link takes its full width back");
+  assert.ok(focus[1].includes("white-space: normal;"), "the focused link text can wrap again");
+  let skips = 0;
+  for (const f of htmlFiles) {
+    if (fs.readFileSync(f, "utf8").includes('<a class="skip" href="#main">')) skips++;
+  }
+  assert.equal(skips, 17, "all 17 pages carry the skip link");
+});
+
 test("each soundtrack player names its track", () => {
   // The page carries two players: a 2:58 song that loops and a
   // 5 second kernel render. Both buttons read "Play", so by name
