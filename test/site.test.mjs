@@ -269,6 +269,35 @@ test("more contrast strengthens muted text, lines, and links", () => {
   assert.match(block[1], /a \{[^}]*text-decoration-color: currentColor/, "link underlines take the link colour");
 });
 
+test("more contrast reaches the module stylesheets", () => {
+  // The modules can load without site.css, so each file steps up its own
+  // quiet tokens. Both files carry the same defaults, so both carry the
+  // same stepped values, in the light theme and the dark theme.
+  const stepped = {
+    "--eido-muted": ["#334155", "#c3d0de"],
+    "--eido-line": ["#8a8f98", "#6b7a8c"],
+    "--eido-accent": ["#005f61"],
+    "--eido-strike": ["#9e342e"],
+  };
+  for (const name of ["condense.css", "reading-weave.css"]) {
+    const css = fs.readFileSync(path.join(repo, "css", name), "utf8");
+    const block = css.match(/@media \(prefers-contrast: more\) \{([\s\S]*?)\n\}/);
+    assert.ok(block, `${name} carries a prefers-contrast block`);
+    for (const [token, values] of Object.entries(stepped)) {
+      for (const value of values) {
+        assert.ok(block[1].includes(`${token}: ${value};`), `${name} steps ${token} to ${value}`);
+      }
+    }
+    // The dark values must sit under both dark selectors, or a stored dark
+    // choice on a light system would keep the quiet tokens.
+    assert.match(block[1], /prefers-color-scheme: dark/, `${name} covers system dark`);
+    assert.match(block[1], /:root\[data-theme="dark"\]/, `${name} covers stored dark`);
+    // The :where() shape keeps a host page's own tokens winning, as with
+    // the defaults above the block.
+    assert.doesNotMatch(block[1], /(^|\n)  :root/, `${name} keeps the zero-specificity shape`);
+  }
+});
+
 test("the browser bar follows the resolved theme", () => {
   // Every page states the dark ground, which is also the no-script theme,
   // and loads theme.js after the tag so it can correct the tag pre-paint.
