@@ -283,8 +283,16 @@ function initRoughness() {
   const alphaInput = $("#rough-alpha"), alphaOut = $("#rough-alpha-out");
   alphaInput?.addEventListener("input", () => setProbe(Number(alphaInput.value)));
   const paintAlpha = (alpha) => {
-    if (!alphaInput || !alphaOut) return;
     const text = alpha.toFixed(3);
+    // The canvas is a slider, so it states its own value the way the
+    // simplex pad does. aria-valuetext needs a range role to be read
+    // at all. Writes land only when the stated value changes.
+    const words = `interval ratio ${text}`;
+    if (canvas.getAttribute("aria-valuetext") !== words) {
+      canvas.setAttribute("aria-valuenow", text);
+      canvas.setAttribute("aria-valuetext", words);
+    }
+    if (!alphaInput || !alphaOut) return;
     if (alphaOut.textContent === text) return;
     alphaInput.value = text;
     alphaOut.textContent = text;
@@ -296,6 +304,11 @@ function initRoughness() {
   // change the probe (clamped at an end) rests like a same-state pointer
   // move instead of repainting.
   canvas.addEventListener("keydown", (ev) => {
+    if (ev.key === "Home" || ev.key === "End") {
+      ev.preventDefault();
+      setProbe(ev.key === "Home" ? A0 : A1);
+      return;
+    }
     const dir = { ArrowLeft: -1, ArrowRight: 1 }[ev.key];
     if (!dir) return;
     ev.preventDefault();

@@ -357,6 +357,31 @@ test("the roughness probe has a real slider beside the figure", () => {
   assert.match(js, /if \(alphaOut\.textContent === text\) return;/, "unchanged values write nothing");
 });
 
+test("the roughness canvas states its own probe value", () => {
+  // Proposal 3 on #97, smallest slice. aria-valuetext is read only on
+  // a range role, so the canvas is a slider like the simplex pad, not
+  // an image carrying a value no reader would hear. It states the
+  // same ratio the native slider beside it states, and Home and End
+  // reach the ends of its range. The tongues canvas keeps its image
+  // role until its two-number value has a wording.
+  const html = fs.readFileSync(path.join(siteDir, "causal-harmonic", "index.html"), "utf8");
+  const tag = html.match(/<canvas[^>]*id="rough-stage"[^>]*>/)?.[0] || "";
+  assert.match(tag, /role="slider"/, "the canvas carries the range role");
+  assert.match(tag, /aria-valuemin="1"/, "the range starts at unison");
+  assert.match(tag, /aria-valuemax="2\.04"/, "the range ends where the probe ends");
+  assert.match(tag, /aria-valuenow="1\.500"/, "the resting value is stated");
+  assert.match(tag, /aria-valuetext="interval ratio 1\.500"/, "the resting value is stated in words");
+  assert.match(tag, /Home and End for the ends/, "the label names the end keys");
+  const tongue = html.match(/<canvas[^>]*id="tongue-stage"[^>]*>/)?.[0] || "";
+  assert.match(tongue, /role="img"/, "the tongues canvas stays an image for now");
+  assert.doesNotMatch(tongue, /aria-valuetext/, "no unread value text on the tongues canvas");
+  const js = fs.readFileSync(path.join(siteDir, "assets", "harmonic.js"), "utf8");
+  assert.match(js, /canvas\.setAttribute\("aria-valuenow", text\);/, "the stated number follows the probe");
+  assert.match(js, /canvas\.setAttribute\("aria-valuetext", words\);/, "the stated words follow the probe");
+  assert.match(js, /if \(canvas\.getAttribute\("aria-valuetext"\) !== words\)/, "an unchanged value writes nothing");
+  assert.match(js, /setProbe\(ev\.key === "Home" \? A0 : A1\);/, "Home and End reach the range ends");
+});
+
 test("controls a hand aims at floor at 2.75rem tall", () => {
   // 2.75rem is 44 pixels at the default root size. Every button class,
   // the nav links, and the sliders carry that floor, and no smaller

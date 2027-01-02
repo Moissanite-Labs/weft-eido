@@ -60,7 +60,7 @@
         <button class="chip" type="button" data-timbre="1" aria-pressed="true">harmonic partials</button>
         <button class="chip" type="button" data-timbre="1.08" aria-pressed="false">stretched partials</button>
       </div>
-      <canvas class="stage tall" id="rough-stage" data-press tabindex="0" role="img" aria-label="Sensory roughness against interval ratio, computed live, with its wells labelled by ratio. Focus and use the left and right arrow keys to move the probe; the numbers follow as text."></canvas>
+      <canvas class="stage tall" id="rough-stage" data-press tabindex="0" role="slider" aria-valuemin="1" aria-valuemax="2.04" aria-valuenow="1.500" aria-valuetext="interval ratio 1.500" aria-label="Sensory roughness against interval ratio, computed live, with its wells labelled by ratio. Focus and use the left and right arrow keys to move the probe, Home and End for the ends; the numbers follow as text."></canvas>
       <div class="controls">
         <div class="field"><label for="rough-alpha">Interval ratio α</label><input id="rough-alpha" type="range" min="1" max="2.04" step="0.001" value="1.5"><output id="rough-alpha-out" for="rough-alpha">1.500</output></div>
       </div>
