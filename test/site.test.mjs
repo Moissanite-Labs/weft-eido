@@ -240,6 +240,20 @@ test("print uses the light palette and hides screen chrome", () => {
   }
 });
 
+test("print shows where external links went", () => {
+  const css = fs.readFileSync(path.join(siteDir, "assets", "site.css"), "utf8");
+  const print = css.match(/@media print \{([\s\S]*)\}\s*$/);
+  assert.ok(print, "site.css carries a print block");
+  // A paper copy cannot be clicked, so an external link prints its
+  // destination after its text. Internal links print no path.
+  assert.match(
+    print[1],
+    /a\[href\^="http"\]::after \{[^}]*content: " \(" attr\(href\) "\)"/,
+    "external links print their destination",
+  );
+  assert.doesNotMatch(print[1], /a::after/, "internal links print no path");
+});
+
 test("forced colours keep control edges and pressed state", () => {
   const css = fs.readFileSync(path.join(siteDir, "assets", "site.css"), "utf8");
   const forced = css.match(/@media \(forced-colors: active\) \{([\s\S]*?)\n\}/);
