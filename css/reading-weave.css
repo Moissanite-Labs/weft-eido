@@ -153,6 +153,20 @@ html.attn-off .attn-dock { color: var(--eido-muted); }
 .attn-point-x .attn-x { color: var(--eido-strike); animation: attn-point 1.2s ease-in-out infinite; }
 @keyframes attn-point { 50% { background: color-mix(in srgb, var(--eido-strike) 18%, transparent); } }
 
+/* Forced colours: box shadows drop out, so the panel edge, the control
+   edges, and the meter are restated as real borders in system colours.
+   The read thread and the meter fill take Highlight, since their
+   gradients and accent colours do not survive the mode. */
+@media (forced-colors: active) {
+  .attn-panel, .attn-pop, .attn-tip { border: 0.0625rem solid CanvasText; }
+  .attn-icon, .attn-on, .attn-dock, .attn-warn, .attn-kbd {
+    border: 0.0625rem solid ButtonText; box-sizing: border-box;
+  }
+  .attn-meter { border: 0.0625rem solid CanvasText; }
+  .attn-meter span { background: Highlight; }
+  .attn-block.attn-read::before { background: Highlight; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .attn-block.attn-read::before { animation: none; }
   .attn-warn, .attn-point-x .attn-x { animation: none; }

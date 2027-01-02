@@ -69,3 +69,12 @@ html.reduced-motion .eco-places a { transition: none; }
 .eco-badge.open { color: var(--accent-strong); }
 .eco-badge.closed { color: var(--muted); }
 .eco-badge.blocked { color: var(--alert); box-shadow: inset 0 0 0 var(--hair) var(--alert-line); }
+
+/* Forced colours: box shadows drop out, so the place link rule, the
+   active place, and the badge edge are restated as real borders in
+   system colours. */
+@media (forced-colors: active) {
+  .eco-places a { border-block-end: var(--hair) solid CanvasText; }
+  .eco-places a[data-active] { border-block-end: 0.125rem solid Highlight; }
+  .eco-badge { border: var(--hair) solid ButtonText; }
+}

@@ -121,6 +121,17 @@ html.cx-wandering { pointer-events: auto; }
 .cx-map { margin: 0.5rem 0 0; font: 0.72rem/1.5 var(--eido-font-mono); color: var(--eido-muted); }
 html.cx-off .cx-ui .attn-dock { color: var(--eido-muted); }
 
+/* Forced colours: box shadows drop out, so the rung edges, the pressed
+   rung, and the peek edge are restated as real borders in system
+   colours. Selection takes the border, focus keeps the outline. */
+@media (forced-colors: active) {
+  .cx-peek { border: 0.0625rem solid CanvasText; border-inline-start: 0.15rem solid Highlight; }
+  .cx-eli5, .cx-eli5-f, .cx-rung, .cx-badge {
+    border: 0.0625rem solid ButtonText; box-sizing: border-box;
+  }
+  .cx-rung[aria-pressed="true"] { border: 0.125rem solid Highlight; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cx-w, .cx-new.cx-inked, .cx-eli5-tip { transition: none; }
   .cx-peek, .cx-eli5-f, .cx-squeezed .attn-panel, .cx-squeezed .attn-dock, html.cx-unfolding .cx-section > * { animation: none; }

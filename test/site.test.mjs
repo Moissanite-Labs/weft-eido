@@ -257,6 +257,33 @@ test("forced colours keep control edges and pressed state", () => {
   assert.match(forced[1], /th, td[^}]*border-block-end: var\(--hair\) solid CanvasText/, "table rows keep a line");
 });
 
+test("forced colours keep module and home page edges", () => {
+  // The module stylesheets and the home page stylesheet draw their
+  // edges and state with inset shadows, the same way site.css does.
+  // Each one restates them in its own forced-colours block, since a
+  // page can load a module stylesheet without the site styles.
+  const blocks = {};
+  for (const [name, file] of [
+    ["condense", path.join(repo, "css", "condense.css")],
+    ["reading-weave", path.join(repo, "css", "reading-weave.css")],
+    ["ecosystem", path.join(siteDir, "assets", "ecosystem.css")],
+  ]) {
+    const css = fs.readFileSync(file, "utf8");
+    const forced = css.match(/@media \(forced-colors: active\) \{([\s\S]*?)\n\}/);
+    assert.ok(forced, `${name}.css carries a forced-colours block`);
+    blocks[name] = forced[1];
+  }
+  assert.match(blocks.condense, /\.cx-rung[^}]*border: 0\.0625rem solid ButtonText/, "rungs keep an edge");
+  assert.match(blocks.condense, /\.cx-rung\[aria-pressed="true"\] \{ border: 0\.125rem solid Highlight/, "the pressed rung stays visible");
+  assert.doesNotMatch(blocks.condense, /aria-pressed="true"[^}]*outline/, "the pressed rung leaves the outline to focus");
+  assert.match(blocks["reading-weave"], /\.attn-panel, \.attn-pop[^}]*border: 0\.0625rem solid CanvasText/, "panels keep an edge");
+  assert.match(blocks["reading-weave"], /\.attn-dock[^}]*border: 0\.0625rem solid ButtonText/, "the dock keeps an edge");
+  assert.match(blocks["reading-weave"], /\.attn-meter span \{ background: Highlight/, "the meter fill stays visible");
+  assert.match(blocks.ecosystem, /\.eco-places a \{ border-block-end: var\(--hair\) solid CanvasText/, "place links keep their rule");
+  assert.match(blocks.ecosystem, /\.eco-places a\[data-active\] \{ border-block-end: 0\.125rem solid Highlight/, "the active place stays visible");
+  assert.match(blocks.ecosystem, /\.eco-badge \{ border: var\(--hair\) solid ButtonText/, "badges keep an edge");
+});
+
 test("more contrast strengthens muted text, lines, and links", () => {
   const css = fs.readFileSync(path.join(siteDir, "assets", "site.css"), "utf8");
   const block = css.match(/@media \(prefers-contrast: more\) \{([\s\S]*?)\n\}/);
