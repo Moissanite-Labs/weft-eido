@@ -138,7 +138,7 @@ main#main:focus { outline: none; }
 .weft-nav a[aria-current] { color: var(--ink); text-decoration: underline var(--accent) 0.1rem; text-underline-offset: 0.5em; }
 .weft-nav .mark { margin-inline-end: auto; display: inline-flex; align-items: center; gap: 0.55rem; color: var(--ink); font: 700 1.08rem var(--font-display); letter-spacing: 0; }
 .weft-nav .mark svg { inline-size: 1.45rem; block-size: 1.45rem; color: var(--accent); }
-.weft-nav .theme { font: 500 0.82rem var(--font-mono); color: var(--muted); background: none; border: 0; padding: 0.35rem 0; cursor: pointer; display: inline-flex; align-items: center; min-block-size: 2.75rem; }
+.weft-nav .theme { font: 500 0.82rem var(--font-mono); color: var(--muted); background: none; border: 0; padding: 0.35rem 0; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; min-block-size: 2.75rem; min-inline-size: 2.75rem; }
 .weft-nav .theme::before { content: "◐ "; color: var(--accent); }
 .weft-nav .theme:hover { color: var(--ink); }
 
@@ -209,7 +209,7 @@ meter { block-size: 0.75rem; accent-color: var(--accent); }
 .codeblock pre { margin: 0; padding: 0.85rem 0.9rem; overflow: auto; max-inline-size: 100%; color: var(--code-ink); line-height: 1.5; tab-size: 2; }
 .codeblock pre:focus-visible { outline-offset: -0.125rem; }
 .codeblock.tall pre { max-block-size: 26rem; }
-.copy { flex: none; min-block-size: 2.75rem; padding-inline: 0.7rem; border: 0; border-radius: 99rem; background: transparent; box-shadow: inset 0 0 0 var(--hair) var(--line-2); color: var(--ink-2); font: 600 0.76rem var(--font-body); cursor: pointer; }
+.copy { flex: none; min-block-size: 2.75rem; min-inline-size: 2.75rem; padding-inline: 0.7rem; border: 0; border-radius: 99rem; background: transparent; box-shadow: inset 0 0 0 var(--hair) var(--line-2); color: var(--ink-2); font: 600 0.76rem var(--font-body); cursor: pointer; }
 .copy:hover { color: var(--ink); box-shadow: inset 0 0 0 var(--hair) var(--accent); }
 .copy[data-state="copied"] { color: var(--ok); box-shadow: inset 0 0 0 var(--hair) var(--ok); }
 .filelist { list-style: none; padding: 0; display: grid; gap: 0.5rem; }
