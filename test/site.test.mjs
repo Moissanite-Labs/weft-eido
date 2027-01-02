@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { validateCondensed } from "../src/condense.js";
+import { palette } from "../site/assets/loom-core.js";
 import { parseHtml } from "./helpers/html-passages.mjs";
 import { htmlTags, isExternal, jsRefs, resolvesToFile as resolves, urlRefs, workflowUses } from "./helpers/site-guards.mjs";
 
@@ -278,14 +279,25 @@ test("the browser bar follows the resolved theme", () => {
     assert.ok(tag >= 0, `${path.relative(repo, f)} states the dark theme colour`);
     assert.ok(tag < html.indexOf("assets/theme.js"), `${path.relative(repo, f)} states it before theme.js`);
   }
-  // Both scripts write the same pair, so a stored choice that disagrees
-  // with the system still gets the bar that matches the page.
-  for (const name of ["theme.js", "loom.js"]) {
-    const js = fs.readFileSync(path.join(siteDir, "assets", name), "utf8");
-    assert.match(js, /meta\[name="theme-color"\]/, `${name} finds the tag`);
-    assert.ok(js.includes('"#faf5eb"'), `${name} writes the light ground`);
-    assert.ok(js.includes('"#070f19"'), `${name} writes the dark ground`);
-  }
+  // theme.js writes the default hue pair before first paint, so a stored
+  // choice that disagrees with the system still gets a matching bar.
+  const theme = fs.readFileSync(path.join(siteDir, "assets", "theme.js"), "utf8");
+  assert.match(theme, /meta\[name="theme-color"\]/, "theme.js finds the tag");
+  assert.ok(theme.includes('"#faf5eb"'), "theme.js writes the light ground");
+  assert.ok(theme.includes('"#070f19"'), "theme.js writes the dark ground");
+  // loom.js then recomputes the bar from the live hue and theme on every
+  // palette refresh, which a theme change and a hue change both run.
+  const loom = fs.readFileSync(path.join(siteDir, "assets", "loom.js"), "utf8");
+  assert.match(loom, /meta\[name="theme-color"\]/, "loom.js finds the tag");
+  assert.match(loom, /pal\.bgRgb\.map\(\(v\) => v\.toString\(16\)\.padStart\(2, "0"\)\)/, "loom.js writes the palette ground as hex");
+  assert.ok(!loom.includes('"#faf5eb"') && !loom.includes('"#070f19"'), "loom.js holds no fixed pair");
+  // The palette ground is the stated pair at the default hue, and it turns
+  // with the hue in both themes.
+  const hex = (hue, light) => `#${palette(hue, light).bgRgb.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+  assert.equal(hex(196, false), "#070f19", "default dark ground");
+  assert.equal(hex(196, true), "#faf5eb", "default light ground");
+  assert.equal(hex(0, false), "#170b04", "turned dark ground");
+  assert.equal(hex(0, true), "#eff7ff", "turned light ground");
 });
 
 test("sliders state the printed value, not the raw number", () => {

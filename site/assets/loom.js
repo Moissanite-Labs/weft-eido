@@ -77,6 +77,11 @@ export const currentPalette = () => pal;
 const repaint = new Set();
 function refreshPalette() {
   pal = palette(S.hue, isLight());
+  // The browser bar takes the ground colour for the live hue and theme.
+  // theme.js writes the default hue pair before first paint. This runs on
+  // every theme change and every hue change, so the bar turns with both.
+  const bar = document.querySelector('meta[name="theme-color"]');
+  if (bar) bar.setAttribute("content", `#${pal.bgRgb.map((v) => v.toString(16).padStart(2, "0")).join("")}`);
   mediumAt = -Infinity;
   for (const s of scenes) s.dirty = true;
   for (const fn of repaint) { try { fn(pal); } catch (e) { console.error("loom palette listener", e); } }
@@ -883,11 +888,6 @@ function applyTheme(pref) {
   const resolved = pref === "light" || pref === "dark" ? pref : lightMQ.matches ? "light" : "dark";
   root.setAttribute("data-pref", pref);
   root.setAttribute("data-theme", resolved);
-  // Keep the browser bar on the resolved theme. theme.js writes the same
-  // pair before first paint; the values are the --bg grounds at the
-  // default hue.
-  const bar = document.querySelector('meta[name="theme-color"]');
-  if (bar) bar.setAttribute("content", resolved === "light" ? "#faf5eb" : "#070f19");
   for (const btn of document.querySelectorAll("[data-theme-toggle]")) {
     const shown = pref === "system" ? "auto" : pref;
     btn.textContent = shown;
