@@ -448,4 +448,10 @@ html.cx-wandering { pointer-events: auto; }
   .medium { display: none !important; }
   h1, h2, h3, canvas, svg { break-inside: avoid; }
   h1, h2, h3 { break-after: avoid; }
+  /* Paper keeps where an external link went. Internal paths stay off
+     the page, since they mean little away from the site. */
+  a[href^="http"]::after {
+    content: " (" attr(href) ")";
+    overflow-wrap: anywhere;
+  }
 }
